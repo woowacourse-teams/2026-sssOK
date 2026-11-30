@@ -15,7 +15,12 @@ if (!process.env.API_BASE_URL?.trim()) {
   throw new Error("API_BASE_URL 환경변수가 필요합니다.");
 }
 
-module.exports = {
+// 첫 진입 청크(main.js) 크기 상한(압축 전 바이트). 초대 링크를 처음 여는 사람이 받는 코드라
+// 갤러리 같은 무거운 화면 코드가 다시 섞여 들어오면 운영 빌드(CI 포함)를 실패시킨다 (#926).
+// 의도한 증가라면 원인을 확인한 뒤 이 값을 올린다.
+const MAX_ENTRY_SIZE = 550_000;
+
+const config = {
   mode: "development",
   entry: "./src/index.tsx",
 
@@ -149,3 +154,17 @@ module.exports = {
     },
   },
 };
+
+module.exports = (_env, argv) => ({
+  ...config,
+  performance:
+    argv.mode === "production"
+      ? {
+          hints: "error",
+          maxEntrypointSize: MAX_ENTRY_SIZE,
+          maxAssetSize: MAX_ENTRY_SIZE,
+          // 나눠 둔 화면 청크는 열 때 받으므로 첫 진입 청크만 본다
+          assetFilter: (file) => /^main\..*\.js$/.test(file),
+        }
+      : false,
+});
