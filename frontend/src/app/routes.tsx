@@ -2,7 +2,7 @@ import { Navigate, Outlet, type RouteObject } from "react-router-dom";
 
 // 초대 링크로 들어온 게스트가 처음 보는 화면만 첫 번들에 둔다. 나머지 페이지는 열 때 받아 온다.
 // 삭제된 방 안내는 방 입장 화면이 직접 띄우므로 함께 둔다.
-import { BrowserEntryPage } from "@/pages/browser-entry";
+import { BrowserEntryPage, RoomLinkEntryGate } from "@/pages/browser-entry";
 import { RoomClosedPage } from "@/pages/room-closed";
 import { RoomEntryPage } from "@/pages/room-entry";
 import { ROUTE_PATTERNS, ROUTES } from "@/shared/config";
@@ -89,16 +89,22 @@ const pageRoutes: RouteObject[] = [
   { path: ROUTE_PATTERNS.closedRoom, element: <RoomClosedPage /> },
   { path: ROUTE_PATTERNS.roomInvite, element: <BrowserEntryPage /> },
   {
-    element: <RequireAppRoomMember />,
+    // 모바일 브라우저로 방 링크를 처음 열면 앱 열기를 먼저 안내한다
+    element: <RoomLinkEntryGate />,
     children: [
       {
-        path: ROUTE_PATTERNS.roomEntry,
-        element: <RoomMediaLayout />,
+        element: <RequireAppRoomMember />,
         children: [
-          { index: true, element: <RoomEntryPage /> },
-          { path: ROUTE_PATTERNS.gallery, element: GalleryPage },
-          { path: ROUTE_PATTERNS.mediaDetail, element: MediaDetailPage },
-          { path: ROUTE_PATTERNS.roomSettings, element: RoomSettingsPage },
+          {
+            path: ROUTE_PATTERNS.roomEntry,
+            element: <RoomMediaLayout />,
+            children: [
+              { index: true, element: <RoomEntryPage /> },
+              { path: ROUTE_PATTERNS.gallery, element: GalleryPage },
+              { path: ROUTE_PATTERNS.mediaDetail, element: MediaDetailPage },
+              { path: ROUTE_PATTERNS.roomSettings, element: RoomSettingsPage },
+            ],
+          },
         ],
       },
     ],
