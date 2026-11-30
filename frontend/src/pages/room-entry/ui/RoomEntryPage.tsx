@@ -11,7 +11,53 @@ import { type AnalyticsEntrySource, track } from "@/shared/lib";
 import { ErrorState, ErrorStateButton, ErrorStateLink } from "@/shared/ui/error-state";
 import { PageSpinner } from "@/shared/ui/spinner";
 import { useJoinRoomMutation } from "../api";
-import { RoomEntryPreview } from "./RoomEntryPreview";
+import { Preview } from "./RoomEntryPreview.styles";
+
+// 시트 뒤 미리보기는 갤러리 헤더·폴더 줄·정렬 줄을 그대로 그려서 그 코드를 모두 끌고 온다.
+// 이 페이지는 첫 진입 번들(main.js)에 실리므로 미리보기만 따로 나눈다.
+type RoomEntryPreviewModule = typeof import("./RoomEntryPreview");
+
+let loadedPreview: RoomEntryPreviewModule | null = null;
+
+const loadRoomEntryPreview = (): Promise<RoomEntryPreviewModule> =>
+  import("./RoomEntryPreview").then((module) => {
+    loadedPreview = module;
+    return module;
+  });
+
+/**
+ * 미리보기 코드를 미리 받기 시작한다. 이 페이지는 로그인 확인(refresh)이 끝나야 그려져서,
+ * 페이지가 그려질 때 받기 시작하면 그만큼 늦다. 바깥 레이아웃이 처음 그려질 때 부른다.
+ */
+export const preloadRoomEntryPreview = (): void => {
+  loadRoomEntryPreview().catch(() => {});
+};
+
+/**
+ * 받은 미리보기 모듈. 받기 전에는 null 이다.
+ *
+ * React.lazy + Suspense 를 쓰지 않는 이유 — 코드가 이미 와 있어도 첫 렌더에서 한 번 대체 화면을 띄우고,
+ * React 19 는 대체 화면을 실제 내용으로 바꾸는 시점을 최대 300ms 묶는다. 시트 뒤 배경이 그만큼 늦게 찬다.
+ * 꾸밈용 화면이라 받지 못하면 빈 배경으로 둔다.
+ */
+const useRoomEntryPreview = (): RoomEntryPreviewModule | null => {
+  const [preview, setPreview] = useState<RoomEntryPreviewModule | null>(() => loadedPreview);
+
+  useEffect(() => {
+    if (preview) return;
+    let active = true;
+    loadRoomEntryPreview()
+      .then((module) => {
+        if (active) setPreview(module);
+      })
+      .catch(() => {});
+    return () => {
+      active = false;
+    };
+  }, [preview]);
+
+  return preview;
+};
 
 const ERROR_MESSAGE: Record<string, string> = {
   INVALID_ROOM_CODE: "방 코드 형식이 올바르지 않아요.",
@@ -38,6 +84,7 @@ const entrySourceOf = (state: unknown): AnalyticsEntrySource =>
 export const RoomEntryPage = () => {
   const { code = "" } = useParams<{ code: string }>();
   const entrySrc = entrySourceOf(useLocation().state);
+  const preview = useRoomEntryPreview();
   const {
     session,
     isPending: isSessionPending,
@@ -180,7 +227,8 @@ export const RoomEntryPage = () => {
   // 시트 뒤에 들어갈 갤러리를 깔아, 이름만 정하면 이 화면으로 들어간다는 걸 보여 준다.
   return (
     <>
-      <RoomEntryPreview room={room} />
+      {/* 코드를 받는 동안에는 같은 자리에 빈 배경만 깔아 시트 위치가 흔들리지 않게 한다 */}
+      {preview ? <preview.RoomEntryPreview room={room} /> : <Preview inert aria-hidden />}
       <NameEntryBottomSheet
         onSubmit={(nickname) => auth.mutate({ nickname, roomId: room.roomId })}
         isPending={auth.isPending}

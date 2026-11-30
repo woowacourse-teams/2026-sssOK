@@ -1,8 +1,11 @@
-import { Outlet, useParams } from "react-router-dom";
+import { useEffect } from "react";
+import { Outlet, useMatch, useParams } from "react-router-dom";
 
 import { useRoomSession } from "@/entities/member-session";
 import { useLinkCodeSession } from "@/features/link-device";
 import { PhotoSelectionProvider } from "@/features/select-media";
+import { preloadRoomEntryPreview } from "@/pages/room-entry";
+import { ROUTE_PATTERNS } from "@/shared/config";
 import { ErrorState, ErrorStateButton } from "@/shared/ui/error-state";
 import { PageSpinner } from "@/shared/ui/spinner";
 
@@ -11,6 +14,12 @@ export const RoomMediaLayout = () => {
   const { isLinking } = useLinkCodeSession(code);
 
   const { session, isPending, isError, isFetching, refetch } = useRoomSession(code);
+
+  // 방 입장 화면이면 로그인 확인을 기다리는 동안 시트 뒤 미리보기 코드를 함께 받아 둔다.
+  const isRoomEntry = useMatch(ROUTE_PATTERNS.roomEntry) !== null;
+  useEffect(() => {
+    if (isRoomEntry) preloadRoomEntryPreview();
+  }, [isRoomEntry]);
 
   if (isPending) return <PageSpinner label="로그인 정보를 불러오는 중이에요." />;
   if (isError)
