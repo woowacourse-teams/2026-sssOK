@@ -85,6 +85,14 @@ describe("RoomLinkEntryGate", () => {
     expect(screen.getByText("화면 /rooms/ABCDEF23/gallery")).toBeInTheDocument();
   });
 
+  it("앱 열기 버튼은 원래 경로와 상관없이 같은 방의 초대 주소로 앱을 연다", async () => {
+    const user = userEvent.setup();
+    renderAt("/rooms/ABCDEF23/media/42");
+    await user.click(screen.getByRole("button", { name: "다시 열기" }));
+    expect(openInviteAppMock).toHaveBeenCalledTimes(2);
+    expect(openInviteAppMock).toHaveBeenLastCalledWith("sssok://localhost/join/ABCDEF23");
+  });
+
   it("다른 방 링크는 따로 안내한다", () => {
     localStorage.setItem("sssok:browser-entry-web:ABCDEF23", "1");
     renderAt("/rooms/ZZZZZZZZ/gallery");

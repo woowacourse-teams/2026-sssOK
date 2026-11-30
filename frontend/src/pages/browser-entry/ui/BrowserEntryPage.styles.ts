@@ -103,3 +103,28 @@ export const StoreLink = styled.a`
     outline-offset: 3px;
   }
 `;
+
+export const RetryApp = styled.p`
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  gap: ${spacing[4]};
+  color: ${colors.textSecondary};
+  ${typography.caption1}
+`;
+
+export const RetryAppButton = styled.button`
+  padding: ${spacing[4]};
+  border: 0;
+  background: none;
+  color: ${colors.textStrong};
+  text-decoration: underline;
+  text-underline-offset: 3px;
+  cursor: pointer;
+  font: inherit;
+
+  &:focus-visible {
+    outline: 2px solid ${colors.primary};
+    outline-offset: 2px;
+  }
+`;

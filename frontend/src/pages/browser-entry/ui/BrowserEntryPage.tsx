@@ -7,6 +7,7 @@ import {
   inviteUrlOf,
   isMobileBrowser,
   isRoomCode,
+  openInviteApp,
   rememberWebChoice,
 } from "../lib/browserEntry";
 import { BrowserEntryView } from "./BrowserEntryView";
@@ -26,6 +27,7 @@ export const BrowserEntryPage = () => {
 
   return (
     <BrowserEntryView
+      onOpenApp={() => openInviteApp(appUrl)}
       onContinueWeb={() => {
         rememberWebChoice(code);
         navigate(entry, { replace: true });

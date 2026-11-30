@@ -12,16 +12,19 @@ import {
   Image,
   InstallLabel,
   Page,
+  RetryApp,
+  RetryAppButton,
   StoreLinks,
   StoreLink,
   Title,
 } from "./BrowserEntryPage.styles";
 
 interface BrowserEntryViewProps {
+  onOpenApp: () => void;
   onContinueWeb: () => void;
 }
 
-export const BrowserEntryView = ({ onContinueWeb }: BrowserEntryViewProps) => (
+export const BrowserEntryView = ({ onOpenApp, onContinueWeb }: BrowserEntryViewProps) => (
   <Page>
     <Content>
       <Image src={mascot} alt="초대 링크를 안내하는 쏙 캐릭터" />
@@ -48,6 +51,13 @@ export const BrowserEntryView = ({ onContinueWeb }: BrowserEntryViewProps) => (
         <FiLink aria-hidden="true" />
         웹으로 참여하기
       </Button>
+      {/* 자동 열기 팝업을 취소했거나 놓친 사람도 다시 앱으로 갈 수 있게 둔다 */}
+      <RetryApp>
+        앱이 열리지 않았나요?
+        <RetryAppButton type="button" onClick={onOpenApp}>
+          다시 열기
+        </RetryAppButton>
+      </RetryApp>
     </Actions>
   </Page>
 );

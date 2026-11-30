@@ -8,6 +8,7 @@ import {
   inviteUrlOf,
   isMobileBrowser,
   isRoomCode,
+  openInviteApp,
   rememberWebChoice,
 } from "../lib/browserEntry";
 import { BrowserEntryView } from "./BrowserEntryView";
@@ -35,6 +36,7 @@ export const RoomLinkEntryGate = () => {
 
   return (
     <BrowserEntryView
+      onOpenApp={() => openInviteApp(appUrl)}
       onContinueWeb={() => {
         rememberWebChoice(code);
         setGuiding(false);
