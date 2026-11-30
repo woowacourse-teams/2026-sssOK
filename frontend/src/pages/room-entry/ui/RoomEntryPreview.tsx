@@ -2,7 +2,7 @@ import type { Room } from "@/entities/room";
 import { SearchRequestField } from "@/features/search-media";
 import { FolderFilter } from "@/widgets/folder-filter";
 import { GalleryOptions } from "@/widgets/gallery-options";
-import { PhotoGallerySkeleton } from "@/widgets/photo-gallery";
+import { PhotoGallerySkeleton } from "@/widgets/photo-gallery/ui/PhotoGallerySkeleton";
 import { RoomSummary } from "@/widgets/room-summary";
 import { Preview } from "./RoomEntryPreview.styles";
 
