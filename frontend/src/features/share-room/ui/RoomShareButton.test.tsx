@@ -93,7 +93,7 @@ describe("RoomShareButton 공유 이벤트", () => {
 
     await user.click(screen.getByRole("menuitem", { name: /QR 코드 공유/ }));
 
-    expect(screen.getByRole("dialog")).toBeInTheDocument();
+    expect(await screen.findByRole("dialog")).toBeInTheDocument();
     expect(screen.getByTitle("현재 방 참여 QR 코드")).toBeInTheDocument();
     expect(screen.getByText("7K93 QX2S")).toBeInTheDocument();
   });
@@ -105,7 +105,7 @@ describe("RoomShareButton 공유 이벤트", () => {
     fireEvent.blur(screen.getByRole("menuitem", { name: /링크 공유/ }), { relatedTarget: null });
     await user.click(screen.getByRole("menuitem", { name: /QR 코드 공유/ }));
 
-    expect(screen.getByRole("dialog")).toBeInTheDocument();
+    expect(await screen.findByRole("dialog")).toBeInTheDocument();
   });
 
   it("다른 기기에서 이어하기 항목은 보이지 않는다", async () => {
