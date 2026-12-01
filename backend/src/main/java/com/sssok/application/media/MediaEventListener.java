@@ -5,13 +5,14 @@ import static com.sssok.renewal.outgoing.monitoring.UploadRegistrationMetrics.St
 import com.sssok.application.port.out.EventPublisherPort;
 import com.sssok.renewal.outgoing.monitoring.UploadRegistrationMetrics;
 import lombok.RequiredArgsConstructor;
+import org.springframework.context.event.EventListener;
 import org.springframework.stereotype.Component;
 import org.springframework.transaction.annotation.Propagation;
 import org.springframework.transaction.annotation.Transactional;
 import org.springframework.transaction.event.TransactionPhase;
 import org.springframework.transaction.event.TransactionalEventListener;
 
-// 등록 트랜잭션이 실제로 커밋된 뒤에만 SSE 로 내보낸다.
+// 등록·삭제 트랜잭션이 실제로 커밋된 뒤에만 SSE 로 내보낸다.
 // 커밋 전에 보내면 이후 롤백돼도 클라이언트는 이미 사진이 올라간 것으로 알고 목록에 그린다.
 @Component
 @RequiredArgsConstructor
@@ -21,11 +22,12 @@ public class MediaEventListener {
     private final EventPublisherPort eventPublisher;
     private final ReadyMediaReader readyMediaReader;
 
-    @Transactional(propagation = Propagation.REQUIRES_NEW)
-    @TransactionalEventListener(phase = TransactionPhase.AFTER_COMMIT)
+    // 등록 트랜잭션 안에서 기록하고 커밋 뒤에 보낸다(#924). 기록에 실패하면 등록도 롤백된다.
+    // 한 요청의 사진은 사진마다 한 건씩, 목록 순서대로 나간다.
+    @EventListener
     public void handle(MediaCreatedEvent event) {
         metrics.measure(CREATED_PUBLISH, () ->
-            eventPublisher.publish(event.roomId(), "media.created", event.media()));
+            eventPublisher.publishAllOnCommit(event.roomId(), "media.created", event.media()));
     }
 
     // 썸네일이 붙어 목록에 실제로 그릴 수 있게 된 시점. 프론트는 media.created 로 자리를 잡아두고
