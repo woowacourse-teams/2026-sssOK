@@ -46,7 +46,19 @@ describe("BrowserEntryPage", () => {
     unmount();
     renderAtInvite();
     expect(openInviteAppMock).toHaveBeenCalledTimes(1);
-    expect(screen.queryByRole("button", { name: "쏙 앱에서 열기" })).not.toBeInTheDocument();
+  });
+
+  it("자동 열기를 이미 시도했어도 앱 열기 버튼은 같은 초대로 다시 연다", async () => {
+    const user = userEvent.setup();
+    const { unmount } = renderAtInvite();
+    unmount();
+    renderAtInvite();
+    expect(openInviteAppMock).toHaveBeenCalledTimes(1);
+    await user.click(screen.getByRole("button", { name: "다시 열기" }));
+    expect(openInviteAppMock).toHaveBeenCalledTimes(2);
+    expect(openInviteAppMock).toHaveBeenLastCalledWith(
+      "sssok://localhost/join/ABCDEF23?linkCode=483920",
+    );
   });
 
   it("PC는 앱 실행 없이 초대 정보를 유지해 웹 입장 화면으로 이동한다", () => {
