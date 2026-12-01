@@ -10,10 +10,14 @@ export const isRoomCode = (code: string): boolean =>
 export const inviteUrlOf = (code: string, search = "", hash = ""): URL =>
   new URL(ROUTES.roomInvite(encodeURIComponent(code)) + search + hash, window.location.origin);
 
-export function buildInviteAppUrl(invite: URL, userAgent: string): string {
+/**
+ * 앱에는 `invite` 를 넘기고, Android 에서 앱이 없을 때는 `fallback` 웹 주소로 돌아온다.
+ * `/rooms/...` 로 들어왔다면 `fallback` 에 원래 주소를 줘야 사진 상세 같은 화면을 잃지 않는다.
+ */
+export function buildInviteAppUrl(invite: URL, userAgent: string, fallback: URL = invite): string {
   if (/Android/i.test(userAgent)) {
-    // HTTPS App Link를 처리하는 버전만 실행하고, 미설치 시 초대 페이지로 돌아온다.
-    return `intent://${invite.host}${invite.pathname}${invite.search}#Intent;scheme=https;package=com.ssssok.app;S.browser_fallback_url=${encodeURIComponent(invite.href)};end`;
+    // HTTPS App Link를 처리하는 버전만 실행하고, 미설치 시 fallback 웹 주소로 돌아온다.
+    return `intent://${invite.host}${invite.pathname}${invite.search}#Intent;scheme=https;package=com.ssssok.app;S.browser_fallback_url=${encodeURIComponent(fallback.href)};end`;
   }
   return `sssok://${invite.host}${invite.pathname}${invite.search}${invite.hash}`;
 }

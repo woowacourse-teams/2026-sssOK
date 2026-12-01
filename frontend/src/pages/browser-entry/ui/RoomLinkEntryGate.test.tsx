@@ -93,6 +93,19 @@ describe("RoomLinkEntryGate", () => {
     expect(openInviteAppMock).toHaveBeenLastCalledWith("sssok://localhost/join/ABCDEF23");
   });
 
+  it("Android에서 앱이 없으면 초대 주소가 아니라 들어온 방 화면으로 돌아온다", () => {
+    const userAgent = jest
+      .spyOn(navigator, "userAgent", "get")
+      .mockReturnValue("Mozilla/5.0 (Linux; Android 14)");
+    renderAt("/rooms/ABCDEF23/media/42?from=share");
+    userAgent.mockRestore();
+    const appUrl = openInviteAppMock.mock.calls[0][0];
+    expect(appUrl).toContain("intent://localhost/join/ABCDEF23?from=share#Intent;");
+    expect(appUrl).toContain(
+      `S.browser_fallback_url=${encodeURIComponent("http://localhost/rooms/ABCDEF23/media/42?from=share")};`,
+    );
+  });
+
   it("다른 방 링크는 따로 안내한다", () => {
     localStorage.setItem("sssok:browser-entry-web:ABCDEF23", "1");
     renderAt("/rooms/ZZZZZZZZ/gallery");

@@ -20,7 +20,7 @@ import { useOpenAppOnce } from "./useOpenAppOnce";
  */
 export const RoomLinkEntryGate = () => {
   const { code = "" } = useParams<{ code: string }>();
-  const { key, search, hash } = useLocation();
+  const { key, pathname, search, hash } = useLocation();
   const [guiding, setGuiding] = useState(
     () =>
       key === "default" &&
@@ -29,7 +29,12 @@ export const RoomLinkEntryGate = () => {
       isRoomCode(code) &&
       !hasChosenWeb(code),
   );
-  const appUrl = buildInviteAppUrl(inviteUrlOf(code, search, hash), navigator.userAgent);
+  // 앱은 초대 주소로 열고, Android 에서 앱이 없으면 들어온 방 화면 그대로 돌아오게 한다
+  const appUrl = buildInviteAppUrl(
+    inviteUrlOf(code, search, hash),
+    navigator.userAgent,
+    new URL(pathname + search + hash, window.location.origin),
+  );
   useOpenAppOnce(appUrl, guiding);
 
   if (!guiding) return <Outlet />;
