@@ -3,7 +3,13 @@
     "details": [
       {
         "appIDs": ["NLCYSABF9N.com.ssssok.app"],
-        "components": [{ "/": "/join/*" }]
+        "components": [
+          { "/": "/join/*" },
+          { "/": "/rooms/????????" },
+          { "/": "/rooms/????????/gallery" },
+          { "/": "/rooms/????????/settings" },
+          { "/": "/rooms/????????/media/*" }
+        ]
       }
     ]
   }
