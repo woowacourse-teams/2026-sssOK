@@ -40,9 +40,9 @@ public class MediaEventListener {
             .ifPresent(media -> eventPublisher.publish(event.roomId(), "media.ready", media));
     }
 
-    @Transactional(propagation = Propagation.REQUIRES_NEW)
-    @TransactionalEventListener(phase = TransactionPhase.AFTER_COMMIT)
+    // 등록과 같은 이유로 삭제 트랜잭션 안에서 기록하고 커밋 뒤에 보낸다(#924).
+    @EventListener
     public void handle(MediaDeletedEvent event) {
-        eventPublisher.publish(event.roomId(), "media.deleted", event);
+        eventPublisher.publishOnCommit(event.roomId(), "media.deleted", event);
     }
 }
