@@ -1,34 +1,31 @@
 package com.sssok.renewal.application.media.upload.complete;
 
-import com.sssok.application.port.out.EventPublisherPort;
-import com.sssok.application.port.out.EventSubscriberPort;
+import static com.sssok.support.UploadSizePolicyFixture.SIZE_POLICY;
+import static org.assertj.core.api.Assertions.assertThat;
+
 import com.sssok.application.room.CreateRoomService;
 import com.sssok.domain.file.FileSize;
 import com.sssok.domain.file.StoredFile;
 import com.sssok.domain.room.Room;
+import com.sssok.infrastructure.realtime.RoomEventJpaRepository;
 import com.sssok.renewal.application.auth.AnonymousAuthService;
 import com.sssok.renewal.outgoing.database.UploadFileRepository;
 import com.sssok.support.H2IntegrationTest;
+import io.micrometer.core.instrument.Counter;
+import io.micrometer.core.instrument.MeterRegistry;
 import java.time.Instant;
 import java.util.List;
 import org.junit.jupiter.api.BeforeEach;
 import org.junit.jupiter.api.Test;
 import org.springframework.beans.factory.annotation.Autowired;
 import org.springframework.test.context.TestPropertySource;
-import org.springframework.test.context.bean.override.mockito.MockitoBean;
 import org.springframework.transaction.PlatformTransactionManager;
 import org.springframework.transaction.annotation.Transactional;
 import org.springframework.transaction.support.TransactionTemplate;
-import static com.sssok.support.UploadSizePolicyFixture.SIZE_POLICY;
-import static org.mockito.ArgumentMatchers.any;
-import static org.mockito.ArgumentMatchers.anyString;
-import static org.mockito.ArgumentMatchers.eq;
-import static org.mockito.Mockito.never;
-import static org.mockito.Mockito.verify;
-
 
 // 등록 트랜잭션이 롤백되면 SSE 도 나가면 안 된다.
 // 커밋 전에 보내면 클라이언트는 서버에 없는 사진을 목록에 그린다.
+// room_events 기록은 등록 트랜잭션 안에서 하므로(#924) 실제로 보냈는지는 발행 지표로 본다.
 @H2IntegrationTest
 @TestPropertySource(properties =
     "spring.datasource.url=jdbc:h2:mem:upload-events-contract;MODE=PostgreSQL;DB_CLOSE_DELAY=-1")
@@ -46,16 +43,18 @@ class MediaEventAfterCommitTest {
     @Autowired
     UploadFileRepository fileRepository;
 
-    // 실제 발행 지점을 목으로 잡는다. room_events 행은 롤백되지만 이미 나간 SSE 는 되돌아가지 않으므로,
-    // "발행이 호출됐는가" 를 봐야 커밋 전 발행을 잡을 수 있다.
-    @MockitoBean
-    EventPublisherPort eventPublisherPort;
+    @Autowired
+    RoomEventJpaRepository roomEvents;
 
-    @MockitoBean
-    EventSubscriberPort eventSubscriberPort;
+    @Autowired
+    MeterRegistry meterRegistry;
+
+    @Autowired
+    PlatformTransactionManager transactionManager;
 
     private Long roomId;
     private StoredFile file;
+    private double sentBefore;
 
     @BeforeEach
     void setUp() {
@@ -64,18 +63,19 @@ class MediaEventAfterCommitTest {
         roomId = room.getId();
         file = fileRepository.savePendingUploads(List.of(StoredFile.reserve(roomId, hostId, "a.jpg", "image/jpeg",
             new FileSize(1024L), Instant.now(), SIZE_POLICY))).getFirst();
+        sentBefore = sentCreatedEvents();
     }
 
     // 이 메서드는 스프링 테스트 기본값에 따라 끝에 롤백된다. register 는 그 트랜잭션에 참여하므로
-    // 커밋이 일어나지 않고, 따라서 발행도 일어나면 안 된다.
-    // 트랜잭션 안에서 직접 발행하면 이 단언이 깨진다.
+    // 커밋이 일어나지 않고, 따라서 기록은 트랜잭션 안에만 있고 전송은 일어나면 안 된다.
     @Test
     @Transactional
     void 커밋되지_않으면_이벤트가_나가지_않는다() {
 
         mediaRegistrationService.register(roomId, List.of(file), "가현");
 
-        verify(eventPublisherPort, never()).publish(any(), anyString(), any());
+        assertThat(createdEventsInRoom()).isEqualTo(1);
+        assertThat(sentCreatedEvents() - sentBefore).isZero();
     }
 
     @Test
@@ -83,19 +83,30 @@ class MediaEventAfterCommitTest {
 
         mediaRegistrationService.register(roomId, List.of(file), "가현");
 
-        verify(eventPublisherPort).publish(any(), eq("media.created"), any());
+        assertThat(createdEventsInRoom()).isEqualTo(1);
+        assertThat(sentCreatedEvents() - sentBefore).isEqualTo(1);
     }
 
-
-    @Autowired
-    PlatformTransactionManager transactionManager;
-
     @Test
-    void 이벤트를_등록한_뒤_롤백해도_SSE는_발행하지_않는다() {
+    void 이벤트를_등록한_뒤_롤백하면_기록도_전송도_남지_않는다() {
         new TransactionTemplate(transactionManager).executeWithoutResult(status -> {
             mediaRegistrationService.register(roomId, List.of(file), "가현");
             status.setRollbackOnly();
         });
-        verify(eventPublisherPort, never()).publish(any(), anyString(), any());
+
+        assertThat(createdEventsInRoom()).isZero();
+        assertThat(sentCreatedEvents() - sentBefore).isZero();
+    }
+
+    private long createdEventsInRoom() {
+        return roomEvents.findByRoomIdAndIdGreaterThanOrderById(roomId, 0L).stream()
+            .filter(event -> event.getEventType().equals("media.created"))
+            .count();
+    }
+
+    private double sentCreatedEvents() {
+        Counter counter = meterRegistry.find("sssok.sse.publish")
+            .tags("event_type", "media.created", "outcome", "success").counter();
+        return counter == null ? 0 : counter.count();
     }
 }

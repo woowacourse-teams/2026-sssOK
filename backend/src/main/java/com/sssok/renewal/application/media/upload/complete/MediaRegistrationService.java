@@ -117,9 +117,9 @@ public class MediaRegistrationService {
     public record RegistrationResult(List<MediaDetail> registered, int newlyRegisteredCount) { }
 
     private void publishMediaCreatedEvents(Long roomId, List<MediaDetail> registeredMedia) {
-        // 이벤트는 현재 트랜잭션에 등록하고, 기존 AFTER_COMMIT 리스너가 커밋 후 SSE로 발행한다.
-        for (MediaDetail media : registeredMedia) {
-            eventPublisher.publishEvent(new MediaCreatedEvent(roomId, media));
+        // 현재 트랜잭션 안에서 room_events 에 기록하고, 커밋된 뒤에만 SSE 로 나간다(#924).
+        if (!registeredMedia.isEmpty()) {
+            eventPublisher.publishEvent(new MediaCreatedEvent(roomId, registeredMedia));
         }
     }
 }
