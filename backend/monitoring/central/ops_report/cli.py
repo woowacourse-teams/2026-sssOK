@@ -1,5 +1,6 @@
 """명령: run(보고) · backfill(누락 집계 복구) · status(실행·발송 기록) · backup(DB 사본) · doctor(설치 점검)
-· anomaly(이상 판정, #932) · anomaly-baseline(규칙별 평소 흔들림 측정)."""
+· anomaly(이상 판정, #932) · anomaly-baseline(규칙별 평소 흔들림 측정)
+· investigate(판정 + 이상이면 조사·이슈 등록) · watch-deploys(배포 후 30분 감시)."""
 from __future__ import annotations
 
 import argparse
@@ -16,7 +17,7 @@ import sys
 
 from . import anomaly, message
 from .discord import Webhook, read_webhook
-from .periods import today
+from .periods import KST, today
 from .prometheus import DEFAULT_URL, Prometheus
 from .service import RECOVER_DAYS, Reporter, deliver, message_key
 from .store import Store
@@ -217,6 +218,94 @@ def command_anomaly_baseline(args) -> int:
     return 0
 
 
+AGENT_DB = STATE / 'agent.sqlite3'
+# 배포 후 감시 구간과, 그보다 오래된 재시작은 감시하지 않는 기준(설치 직후 과거 재시작을 조사하지 않게 한다).
+WATCH_SECONDS = 30 * 60
+WATCH_MAX_AGE = 2 * 3600
+START_TIME = 'max(process_start_time_seconds{job="sssok-backend",environment="prod"})'
+
+
+def respond(args, verdict, now: datetime) -> int:
+    """이상이면 조사하고 이슈·디스코드로 알린다. 배포 계기는 이상이 없어도 판정만 디스코드로 알린다."""
+    from . import agent_report as report
+    from .agent_tools import Tools
+    log(anomaly.summary(verdict))
+    abnormal = verdict.decision in ('rollback', 'anomaly')
+    if not abnormal and verdict.trigger != 'deploy':
+        return 0
+    investigation, action, issue = None, 'verdict_only', None
+    records = report.Records(args.agent_db)
+    try:
+        if abnormal:
+            from . import agent
+            github_token = report.read_key(args.env_file, report.GITHUB_KEY, r'(github_pat_|ghp_)[A-Za-z0-9_]+')
+            client = agent.create_client(report.read_key(args.env_file, report.ANTHROPIC_KEY, r'sk-ant-[A-Za-z0-9_-]+'))
+            investigation = agent.investigate(client, Tools(prometheus(args), github_token=github_token), verdict,
+                                              log=log)
+            log(f'조사 {investigation.status} · 회차 {investigation.turns} · 토큰 {investigation.tokens}'
+                + (f' · {investigation.reason}' if investigation.reason else ''))
+            action, issue = report.publish(report.GitHub(github_token), records, verdict, investigation, now,
+                                           args.dry_run, log)
+        payload = report.discord_payload(verdict, action, issue, investigation)
+        if args.dry_run:
+            log('(미리보기) 디스코드: ' + payload['content'])
+        else:
+            result = Webhook(read_webhook(args.env_file)).send(payload)
+            log(f'디스코드 {result.outcome}' + (f' · {result.error}' if result.error else ''))
+        if not args.dry_run:
+            records.record(now, verdict, investigation, action, issue)
+    finally:
+        records.close()
+    return 1 if abnormal else 0
+
+
+def command_investigate(args) -> int:
+    now = parse_now(args.now)
+    if args.trigger == 'daily' and not args.end:
+        # 일간 계기는 어제 하루(KST 00:00~24:00)를 본다.
+        end, minutes = datetime.combine(today(now), datetime.min.time(), KST).timestamp(), 1440
+    else:
+        end = parse_now(args.end).timestamp() if args.end else now.timestamp()
+        minutes = args.minutes
+    verdict = anomaly.evaluate(prometheus(args), anomaly.load_rules(args.rules), args.trigger,
+                               end - minutes * 60, end)
+    with locked(args.agent_db):
+        return respond(args, verdict, now)
+
+
+def command_watch_deploys(args) -> int:
+    """5분마다 실행한다. 백엔드 프로세스 시작 시각이 바뀌면 배포(또는 재시작)로 보고 30분 뒤 그 구간을 판정한다."""
+    from . import agent_report as report
+    now = parse_now(args.now)
+    prom = prometheus(args)
+    result = prom.instant(START_TIME, now.timestamp())
+    if not result:
+        log('백엔드 시작 시각 지표 없음')
+        return 0
+    started = round(float(result[0]['value'][1]))
+    with locked(args.agent_db):
+        records = report.Records(args.agent_db)
+        try:
+            if records.deploy_handled(started):
+                return 0
+            age = now.timestamp() - started
+            if age < WATCH_SECONDS:
+                log(f'배포 후 감시 중: {age / 60:.0f}/{WATCH_SECONDS // 60}분')
+                return 0
+            if age > WATCH_MAX_AGE:
+                log('감시 기준보다 오래된 시작 시각이라 판정하지 않고 기록만 남김')
+                if not args.dry_run:
+                    records.mark_deploy(started, now)
+                return 0
+            if not args.dry_run:
+                # 조사 도중 실패해도 같은 배포를 5분마다 다시 조사하지 않게 먼저 기록한다.
+                records.mark_deploy(started, now)
+        finally:
+            records.close()
+        verdict = anomaly.evaluate(prom, anomaly.load_rules(args.rules), 'deploy', started, started + WATCH_SECONDS)
+        return respond(args, verdict, now)
+
+
 def main(argv=None) -> int:
     parser = argparse.ArgumentParser(prog='python3 -m ops_report', description=__doc__)
     parser.add_argument('--db', default=str(STATE / 'report.sqlite3'))
@@ -252,17 +341,27 @@ def main(argv=None) -> int:
     measure.add_argument('--days', type=int, default=7)
     measure.add_argument('--rule', action='append', help='특정 규칙만(여러 번 지정 가능)')
     measure.add_argument('--rules', type=Path, default=anomaly.RULES)
+    investigate = commands.add_parser('investigate', help='판정 후 이상이면 조사·이슈 등록·디스코드 알림')
+    investigate.add_argument('--trigger', default='daily', choices=anomaly.TRIGGERS)
+    investigate.add_argument('--minutes', type=int, default=30)
+    investigate.add_argument('--end', help='관찰 구간 끝 시각(시간대 포함). 생략하면 지금')
+    watch = commands.add_parser('watch-deploys', help='배포(백엔드 재시작) 후 30분 구간 판정')
+    for sub in (investigate, watch):
+        sub.add_argument('--rules', type=Path, default=anomaly.RULES)
+        sub.add_argument('--agent-db', default=str(AGENT_DB))
+        sub.add_argument('--dry-run', action='store_true', help='조사는 하되 이슈·디스코드 쓰기 없이 출력만')
     args = parser.parse_args(argv)
     if args.command == 'backfill' and not 1 <= args.days <= 15:
         parser.error('--days는 Prometheus 보존 기간 안(1~15)이어야 합니다')
     # 지난주 같은 시각과 비교하므로 측정 기간 + 7일이 보존 기간(15일) 안이어야 한다.
     if args.command == 'anomaly-baseline' and not 1 <= args.days <= 7:
         parser.error('--days는 1~7이어야 합니다(지난주 비교 값이 Prometheus 보존 기간 안에 있어야 함)')
-    if args.command == 'anomaly' and not 1 <= args.minutes <= 1440:
+    if args.command in ('anomaly', 'investigate') and not 1 <= args.minutes <= 1440:
         parser.error('--minutes는 1~1440이어야 합니다')
     return {'run': command_run, 'backfill': command_backfill, 'status': command_status,
             'backup': command_backup, 'doctor': command_doctor, 'anomaly': command_anomaly,
-            'anomaly-baseline': command_anomaly_baseline}[args.command](args)
+            'anomaly-baseline': command_anomaly_baseline, 'investigate': command_investigate,
+            'watch-deploys': command_watch_deploys}[args.command](args)
 
 
 if __name__ == '__main__':

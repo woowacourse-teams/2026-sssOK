@@ -24,6 +24,7 @@ FILES = ('compose.yml', 'compose.web.yml', 'prometheus.yml', 'rules.yml',
 REPORT_FILES = tuple('ops_report/' + name for name in (
     '__init__.py', '__main__.py', 'aggregate.py', 'cli.py', 'collect.py', 'discord.py', 'message.py',
     'periods.py', 'prometheus.py', 'queries.py', 'service.py', 'store.py', 'anomaly.py', 'anomaly_rules.json',
+    'agent.py', 'agent_report.py', 'agent_tools.py',
     'sssok-ops-report.service', 'sssok-ops-report.timer'))
 FILES += REPORT_FILES
 MANAGED_FILES = FILES + (notifications.OVERRIDE,)

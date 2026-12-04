@@ -206,6 +206,34 @@ Prometheus·DB·웹훅 설정을 점검한다. 자동 CD 성공 판정에는 연
 - **검증**: `python3 -B test-ops-report-anomaly.py`. 규칙 조회식 문법은 promtool로 확인했고, 실제 운영 지표 이름과
   일치하는지는 서버에서 `anomaly-baseline`을 처음 돌릴 때 확인한다(값이 없으면 `samples: 0`).
 
+### 1차 조사 에이전트
+
+이상(배포 계기면 롤백 권고)으로 판정되면 Claude(`claude-opus-5-5`)가 읽기 전용 도구로 지표·로그·배포 이력을 조사하고,
+결과를 GitHub 이슈와 디스코드(#지표-매일-요약)로 알린다. 판정이 정상이면 모델을 부르지 않는다.
+
+| 상황 | 명령 |
+| --- | --- |
+| 배포 후 30분 감시(5분마다, timer) | `/opt/sssok-ops-agent/venv/bin/python -B -m ops_report watch-deploys` |
+| 전날 하루 판정·조사(09:10, timer) | `... -m ops_report investigate --trigger daily` |
+| 수동 조사(쓰기 없이 출력만) | `... -m ops_report investigate --trigger alert --end <시각> --minutes 60 --dry-run` |
+| 실행 기록 | `sqlite3 /var/lib/sssok-ops-report/agent.sqlite3 'select * from agent_runs order by id desc limit 10'` |
+
+- **권한**: 에이전트에게 주는 도구는 `prometheus_query_range`, `loki_query_range`, `deploy_history` 세 개이고 모두 GET
+  조회다. 이슈 등록·댓글·디스코드 발송은 조사가 끝난 뒤 코드(`agent_report.py`)가 한다. 모델 출력과 상관없이
+  배포·재시작·DB 쓰기는 일어날 수 없다. GitHub 토큰도 이 저장소의 Contents 읽기 + Issues 쓰기만 준다.
+- **이슈 규칙**: bug 템플릿, `[BE]` 접두사, `bug`·`backend`·`agent-report` 라벨. 같은 규칙 묶음의 열린
+  `agent-report` 이슈가 있으면 댓글로 덧붙인다. 하루(KST) 3건을 넘으면 디스코드로만 알린다. 담당자·우선순위·닫기는
+  사람이 한다.
+- **상한**: 1회 조사 20회차, 토큰 400,000(캐시 읽기 제외 입력 + 출력), 600초. 넘으면 그때까지의 판정과 중단 사유로
+  이슈를 남긴다. 도구 결과는 시계열 10개·점 240개·로그 100줄·12,000자로 자른다.
+- **배포 감지**: `process_start_time_seconds`가 바뀌면 배포로 본다. 장애로 인한 재시작도 같이 감시된다. 2시간보다
+  오래된 시작 시각(설치 직후 등)은 판정하지 않는다. Alertmanager 알림 계기는 아직 연결하지 않았다.
+- **거절 대비**: 모델이 요청을 거절하면 서버가 대체 모델로 다시 처리하도록 `fallbacks: "default"`를 켰다.
+
+검증: `python3 -B test-ops-agent.py`(루프·상한·도구 제한·중복 방지). 실제 SDK 호환은 `python:3.12` 컨테이너에
+`anthropic==2.17.0`을 설치하고 가짜 API 서버로 두 회차(도구 호출 → JSON 결과)를 돌려 요청 형태와 생각 블록 재전송을
+확인했다. 실제 Claude API·운영 Prometheus·GitHub 호출은 아직 하지 않았다.
+
 ## 모니터링 기본 주소 전환 (#468)
 
 중앙 Grafana의 기본 주소는 `https://monitor.ssssok.com/`이다.
