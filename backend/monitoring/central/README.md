@@ -230,6 +230,21 @@ Prometheus·DB·웹훅 설정을 점검한다. 자동 CD 성공 판정에는 연
   오래된 시작 시각(설치 직후 등)은 판정하지 않는다. Alertmanager 알림 계기는 아직 연결하지 않았다.
 - **거절 대비**: 모델이 요청을 거절하면 서버가 대체 모델로 다시 처리하도록 `fallbacks: "default"`를 켰다.
 
+설치(중앙 서버, 최초 1회):
+
+```bash
+sudo dnf install -y python3.11
+sudo python3.11 -m venv /opt/sssok-ops-agent/venv
+sudo /opt/sssok-ops-agent/venv/bin/pip install 'anthropic==2.17.0'
+# .env에 ANTHROPIC_API_KEY, OPS_AGENT_GITHUB_TOKEN 추가(값은 저장소·로그에 남기지 않는다)
+gh label create agent-report --description '운영 이상 조사 에이전트가 등록한 이슈'
+cd /home/ec2-user/monitoring
+/opt/sssok-ops-agent/venv/bin/python -B -m ops_report investigate --trigger deploy --dry-run   # 쓰기 없이 확인
+sudo cp ops_report/sssok-ops-agent-*.{service,timer} /etc/systemd/system/
+sudo systemctl daemon-reload
+sudo systemctl enable --now sssok-ops-agent-deploy.timer sssok-ops-agent-daily.timer
+```
+
 검증: `python3 -B test-ops-agent.py`(루프·상한·도구 제한·중복 방지). 실제 SDK 호환은 `python:3.12` 컨테이너에
 `anthropic==2.17.0`을 설치하고 가짜 API 서버로 두 회차(도구 호출 → JSON 결과)를 돌려 요청 형태와 생각 블록 재전송을
 확인했다. 실제 Claude API·운영 Prometheus·GitHub 호출은 아직 하지 않았다.
