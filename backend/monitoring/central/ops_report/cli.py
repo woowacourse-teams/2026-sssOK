@@ -1,4 +1,5 @@
-"""명령: run(보고) · backfill(누락 집계 복구) · status(실행·발송 기록) · backup(DB 사본) · doctor(설치 점검)."""
+"""명령: run(보고) · backfill(누락 집계 복구) · status(실행·발송 기록) · backup(DB 사본) · doctor(설치 점검)
+· anomaly(이상 판정, #932) · anomaly-baseline(규칙별 평소 흔들림 측정)."""
 from __future__ import annotations
 
 import argparse
@@ -13,7 +14,7 @@ import sqlite3
 import subprocess
 import sys
 
-from . import message
+from . import anomaly, message
 from .discord import Webhook, read_webhook
 from .periods import today
 from .prometheus import DEFAULT_URL, Prometheus
@@ -189,6 +190,33 @@ def command_doctor(args) -> int:
     return 1 if problems else 0
 
 
+def command_anomaly(args) -> int:
+    """관찰 구간을 규칙으로 판정해 출력한다. 발송·이슈 등록은 하지 않는다."""
+    now = parse_now(args.now)
+    end = parse_now(args.end).timestamp() if args.end else now.timestamp()
+    start = end - args.minutes * 60
+    verdict = anomaly.evaluate(prometheus(args), anomaly.load_rules(args.rules), args.trigger, start, end)
+    if args.json:
+        log(json.dumps({'trigger': verdict.trigger, 'start': start, 'end': end, 'decision': verdict.decision,
+                        'findings': [{'rule': f.rule.name, 'state': f.state, 'longest_minutes': f.longest_minutes,
+                                      'peak': f.peak, 'baseline_at_peak': f.baseline_at_peak, 'detail': f.detail}
+                                     for f in verdict.findings]}, ensure_ascii=False))
+    else:
+        log(anomaly.summary(verdict))
+    # 이상·롤백 권고면 1을 돌려 호출한 쪽(타이머·배포 후 감시)이 조사 단계를 이어 붙일 수 있게 한다.
+    return 1 if verdict.decision in ('rollback', 'anomaly') else 0
+
+
+def command_anomaly_baseline(args) -> int:
+    now = parse_now(args.now).timestamp()
+    rules = anomaly.load_rules(args.rules)
+    selected = [rule for rule in rules if not args.rule or rule.name in args.rule]
+    for rule in selected:
+        stats = anomaly.measure(prometheus(args), rule, now - args.days * 86400, now)
+        log(json.dumps(stats, ensure_ascii=False))
+    return 0
+
+
 def main(argv=None) -> int:
     parser = argparse.ArgumentParser(prog='python3 -m ops_report', description=__doc__)
     parser.add_argument('--db', default=str(STATE / 'report.sqlite3'))
@@ -214,11 +242,27 @@ def main(argv=None) -> int:
     backup = commands.add_parser('backup', help='DB 사본 생성')
     backup.add_argument('--to', type=Path, required=True)
     commands.add_parser('doctor', help='설치·설정 점검')
+    detect = commands.add_parser('anomaly', help='관찰 구간 이상 판정(발송 없음)')
+    detect.add_argument('--trigger', default='daily', choices=anomaly.TRIGGERS)
+    detect.add_argument('--minutes', type=int, default=30, help='관찰 구간 길이(분). 배포 후 감시는 30분')
+    detect.add_argument('--end', help='관찰 구간 끝 시각(시간대 포함). 생략하면 지금')
+    detect.add_argument('--rules', type=Path, default=anomaly.RULES)
+    detect.add_argument('--json', action='store_true', help='에이전트 입력용 JSON 출력')
+    measure = commands.add_parser('anomaly-baseline', help='규칙별 평소 값·지난주 대비 차이 분포 측정')
+    measure.add_argument('--days', type=int, default=7)
+    measure.add_argument('--rule', action='append', help='특정 규칙만(여러 번 지정 가능)')
+    measure.add_argument('--rules', type=Path, default=anomaly.RULES)
     args = parser.parse_args(argv)
     if args.command == 'backfill' and not 1 <= args.days <= 15:
         parser.error('--days는 Prometheus 보존 기간 안(1~15)이어야 합니다')
+    # 지난주 같은 시각과 비교하므로 측정 기간 + 7일이 보존 기간(15일) 안이어야 한다.
+    if args.command == 'anomaly-baseline' and not 1 <= args.days <= 7:
+        parser.error('--days는 1~7이어야 합니다(지난주 비교 값이 Prometheus 보존 기간 안에 있어야 함)')
+    if args.command == 'anomaly' and not 1 <= args.minutes <= 1440:
+        parser.error('--minutes는 1~1440이어야 합니다')
     return {'run': command_run, 'backfill': command_backfill, 'status': command_status,
-            'backup': command_backup, 'doctor': command_doctor}[args.command](args)
+            'backup': command_backup, 'doctor': command_doctor, 'anomaly': command_anomaly,
+            'anomaly-baseline': command_anomaly_baseline}[args.command](args)
 
 
 if __name__ == '__main__':
