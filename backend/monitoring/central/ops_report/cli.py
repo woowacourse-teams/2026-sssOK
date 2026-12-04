@@ -219,6 +219,7 @@ def command_anomaly_baseline(args) -> int:
 
 
 AGENT_DB = STATE / 'agent.sqlite3'
+CLAUDE_BIN = '/home/ec2-user/.local/bin/claude'
 # 배포 후 감시 구간과, 그보다 오래된 재시작은 감시하지 않는 기준(설치 직후 과거 재시작을 조사하지 않게 한다).
 WATCH_SECONDS = 30 * 60
 WATCH_MAX_AGE = 2 * 3600
@@ -228,7 +229,6 @@ START_TIME = 'max(process_start_time_seconds{job="sssok-backend",environment="pr
 def respond(args, verdict, now: datetime) -> int:
     """이상이면 조사하고 이슈·디스코드로 알린다. 배포 계기는 이상이 없어도 판정만 디스코드로 알린다."""
     from . import agent_report as report
-    from .agent_tools import Tools
     log(anomaly.summary(verdict))
     abnormal = verdict.decision in ('rollback', 'anomaly')
     if not abnormal and verdict.trigger != 'deploy':
@@ -239,9 +239,8 @@ def respond(args, verdict, now: datetime) -> int:
         if abnormal:
             from . import agent
             github_token = report.read_key(args.env_file, report.GITHUB_KEY, r'(github_pat_|ghp_)[A-Za-z0-9_]+')
-            client = agent.create_client(report.read_key(args.env_file, report.ANTHROPIC_KEY, r'sk-ant-[A-Za-z0-9_-]+'))
-            investigation = agent.investigate(client, Tools(prometheus(args), github_token=github_token), verdict,
-                                              log=log)
+            investigation = agent.investigate(verdict, args.env_file, Path(args.agent_db).parent, args.prometheus,
+                                              args.prometheus_token_file, claude=args.claude, log=log)
             log(f'조사 {investigation.status} · 회차 {investigation.turns} · 토큰 {investigation.tokens}'
                 + (f' · {investigation.reason}' if investigation.reason else ''))
             action, issue = report.publish(report.GitHub(github_token), records, verdict, investigation, now,
@@ -350,6 +349,7 @@ def main(argv=None) -> int:
         sub.add_argument('--rules', type=Path, default=anomaly.RULES)
         sub.add_argument('--agent-db', default=str(AGENT_DB))
         sub.add_argument('--dry-run', action='store_true', help='조사는 하되 이슈·디스코드 쓰기 없이 출력만')
+        sub.add_argument('--claude', default=os.environ.get('SSSOK_CLAUDE', CLAUDE_BIN), help='claude 실행 파일 경로')
     args = parser.parse_args(argv)
     if args.command == 'backfill' and not 1 <= args.days <= 15:
         parser.error('--days는 Prometheus 보존 기간 안(1~15)이어야 합니다')

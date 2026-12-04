@@ -1,11 +1,14 @@
 #!/usr/bin/env python3
-"""조사 에이전트(#932) 회귀 시험. 실제 Claude API·GitHub·Discord 없이 루프·상한·도구 제한·중복 방지를 검사한다."""
+"""조사 에이전트(#932) 회귀 시험. 실제 Claude Code·GitHub·Discord 없이 실행 옵션·상한·도구 제한·중복 방지를 검사한다."""
 from contextlib import redirect_stdout
 from datetime import datetime, timezone
 import io
 import json
 from pathlib import Path
 import sys
+import os
+import shutil
+import subprocess
 import tempfile
 from types import SimpleNamespace as NS
 import unittest
@@ -13,7 +16,7 @@ from unittest.mock import patch
 
 sys.path.insert(0, str(Path(__file__).resolve().parent))
 
-from ops_report import agent, agent_report, cli
+from ops_report import agent, agent_mcp, agent_report, cli
 from ops_report.agent_tools import MAX_POINTS, MAX_SERIES, ToolError, Tools
 from ops_report.anomaly import Finding, Rule, Verdict
 from ops_report.prometheus import QueryError
@@ -33,112 +36,142 @@ def verdict(state='triggered', trigger='deploy'):
     return v
 
 
-def usage(n=1000):
-    return NS(input_tokens=n, cache_creation_input_tokens=0, cache_read_input_tokens=0, output_tokens=n // 10)
+class FakeRun:
+    """subprocess.run 대역. claude가 MCP 도구를 부른 것처럼 호출 기록 파일을 쓰고 결과 JSON을 돌려준다."""
 
+    def __init__(self, output=None, calls=(), returncode=0, raise_error=None):
+        self.output = {'type': 'result', 'subtype': 'success', 'is_error': False, 'num_turns': 3,
+                       'usage': {'input_tokens': 10, 'cache_creation_input_tokens': 900,
+                                 'cache_read_input_tokens': 4000, 'output_tokens': 300},
+                       'structured_output': RESULT} if output is None else output
+        self.calls, self.returncode, self.raise_error, self.seen = calls, returncode, raise_error, None
 
-def tool_use(name='prometheus_query_range', id='t1', **arguments):
-    return NS(type='tool_use', name=name, id=id, input=arguments)
-
-
-def text(value):
-    return NS(type='text', text=value)
-
-
-class FakeClient:
-    def __init__(self, responses):
-        self.responses, self.requests = list(responses), []
-        self.beta = NS(messages=NS(create=self.create))
-
-    def create(self, **request):
-        self.requests.append({**request, 'messages': list(request['messages'])})
-        return self.responses.pop(0)
-
-
-class FakeTools:
-    def __init__(self, fail=False):
-        self.fail, self.calls = fail, []
-
-    @staticmethod
-    def definitions():
-        return [{'name': 'prometheus_query_range'}]
-
-    def run(self, name, arguments):
-        self.calls.append((name, arguments))
-        if self.fail:
-            raise ToolError('HTTP 400')
-        return '{"series": []}'
-
-
-def response(content, stop='tool_use', tokens=1000):
-    return NS(content=content, stop_reason=stop, usage=usage(tokens))
+    def __call__(self, argv, **kwargs):
+        config = json.loads(Path(argv[argv.index('--mcp-config') + 1]).read_text())
+        server = config['mcpServers']['sssok']
+        calls_path = Path(server['args'][server['args'].index('--calls') + 1])
+        self.seen = {'argv': argv, 'config': config, **kwargs, 'workdir_files': sorted(os.listdir(kwargs['cwd']))}
+        with calls_path.open('a') as out:
+            for call in self.calls:
+                out.write(json.dumps(call) + '\n')
+        if self.raise_error:
+            raise self.raise_error
+        stdout = self.output if isinstance(self.output, str) else json.dumps(self.output)
+        return subprocess.CompletedProcess(argv, self.returncode, stdout, 'stderr tail')
 
 
 class InvestigateTest(unittest.TestCase):
-    def run_agent(self, responses, tools=None, clock=None):
-        client = FakeClient(responses)
-        kwargs = {'clock': clock} if clock else {}
-        result = agent.investigate(client, tools or FakeTools(), verdict(), log=lambda *_: None, **kwargs)
-        return client, result
+    def setUp(self):
+        self.dir = Path(tempfile.mkdtemp())
+        self.env = self.dir / '.env'
+        self.env.write_text('ANTHROPIC_API_KEY=sk-ant-api03-should-not-be-used\n'
+                            'CLAUDE_CODE_OAUTH_TOKEN=sk-ant-oat01-test_token-value\n')
 
-    def test_tool_round_then_structured_result(self):
-        calls = [tool_use(id='a', query='q1', start='s', end='e', step_seconds=60),
-                 tool_use(id='b', query='q2', start='s', end='e', step_seconds=60)]
-        client, result = self.run_agent([response(calls), response([text(json.dumps(RESULT))], 'end_turn')])
-        self.assertEqual((result.status, result.result['title'], result.turns), ('completed', RESULT['title'], 2))
-        second = client.requests[1]['messages']
-        # 같은 응답의 도구 결과 두 개를 한 메시지로 돌려준다.
-        self.assertEqual([r['tool_use_id'] for r in second[-1]['content']], ['a', 'b'])
-        self.assertEqual(second[-2], {'role': 'assistant', 'content': calls})
+    def tearDown(self):
+        shutil.rmtree(self.dir, ignore_errors=True)
 
-    def test_request_shape(self):
-        client, _ = self.run_agent([response([text(json.dumps(RESULT))], 'end_turn')])
-        request = client.requests[0]
-        self.assertEqual(request['model'], 'claude-opus-5-5')
-        self.assertEqual(request['output_config']['effort'], 'high')
-        self.assertEqual(request['output_config']['format']['type'], 'json_schema')
-        self.assertEqual((request['betas'], request['fallbacks']), ([agent.FALLBACK_BETA], 'default'))
-        self.assertNotIn('tool_choice', request)  # Opus 5.5는 강제 도구 선택을 받지 않는다
-        self.assertIn('upload_rejected_ratio', request['messages'][0]['content'])
-        self.assertIn('environment=\\"prod\\"', request['messages'][0]['content'])
+    def run_agent(self, run):
+        return agent.investigate(verdict(), self.env, self.dir, 'http://prom:9090', claude='/bin/claude',
+                                 run=run, log=lambda *_: None)
 
-    def test_tool_error_is_returned_not_raised(self):
-        client, result = self.run_agent([response([tool_use(query='bad', start='s', end='e', step_seconds=60)]),
-                                         response([text(json.dumps(RESULT))], 'end_turn')], FakeTools(fail=True))
-        returned = client.requests[1]['messages'][-1]['content'][0]
-        self.assertTrue(returned['is_error'])
-        self.assertIn('HTTP 400', returned['content'])
-        self.assertEqual(result.status, 'completed')
+    def test_structured_result_completed(self):
+        call = {'name': 'prometheus_query_range', 'input': {'query': 'q'}, 'error': False}
+        result = self.run_agent(FakeRun(calls=[call, call]))
+        self.assertEqual((result.status, result.result['title'], result.turns), ('completed', RESULT['title'], 3))
+        self.assertEqual(len(result.tool_calls), 2)
+        self.assertEqual(result.tokens, {'input': 10, 'cache_creation': 900, 'cache_read': 4000, 'output': 300})
 
-    def test_stops_at_turn_limit(self):
-        loop = [response([tool_use(query='q', start='s', end='e', step_seconds=60)])] * agent.MAX_TURNS
-        _, result = self.run_agent(loop)
-        self.assertEqual((result.status, result.turns), ('stopped', agent.MAX_TURNS))
-        self.assertIn('회차 상한', result.reason)
+    def test_claude_runs_with_only_read_tools_and_no_api_key(self):
+        run = FakeRun()
+        with patch.dict(os.environ, {'ANTHROPIC_API_KEY': 'sk-ant-api03-from-env'}):
+            self.run_agent(run)
+        argv, env = run.seen['argv'], run.seen['env']
+        option = lambda name: argv[argv.index(name) + 1]
+        self.assertEqual((argv[0], argv[1]), ('/bin/claude', '-p'))
+        self.assertEqual(option('--tools'), '')  # Bash·파일·웹 등 기본 도구 전부 끔
+        self.assertIn('--strict-mcp-config', argv)
+        self.assertEqual(option('--allowedTools').split(','),
+                         ['mcp__sssok__prometheus_query_range', 'mcp__sssok__loki_query_range',
+                          'mcp__sssok__deploy_history'])
+        self.assertEqual((option('--permission-mode'), option('--setting-sources')), ('dontAsk', ''))
+        self.assertEqual(option('--model'), 'claude-opus-5-5')
+        self.assertEqual(json.loads(option('--json-schema')), agent.RESULT_SCHEMA)
+        self.assertIn('--no-session-persistence', argv)
+        self.assertIn('upload_rejected_ratio', option('-p'))
+        # 구독 토큰만 넘기고 API 키는 넘기지 않는다(과금 방지).
+        self.assertEqual(env['CLAUDE_CODE_OAUTH_TOKEN'], 'sk-ant-oat01-test_token-value')
+        self.assertNotIn('ANTHROPIC_API_KEY', env)
+        self.assertNotIn('sk-ant-oat01', json.dumps(run.seen['config']))
+        # 빈 작업 폴더에서 실행하고(CLAUDE.md 등 없음) 끝나면 지운다.
+        self.assertEqual(run.seen['workdir_files'], ['mcp.json'])
+        self.assertFalse(Path(run.seen['cwd']).exists())
+        self.assertEqual(run.seen['timeout'], agent.MAX_SECONDS)
 
-    def test_stops_at_token_limit(self):
-        big = [response([tool_use(query='q', start='s', end='e', step_seconds=60)], tokens=agent.MAX_RUN_TOKENS)]
-        _, result = self.run_agent(big * 2)
-        self.assertEqual((result.status, result.turns), ('stopped', 1))
-        self.assertIn('토큰 상한', result.reason)
+    def test_missing_oauth_token_fails_without_running(self):
+        self.env.write_text('ANTHROPIC_API_KEY=sk-ant-api03-x\n')
+        run = FakeRun()
+        result = self.run_agent(run)
+        self.assertEqual(result.status, 'failed')
+        self.assertIn('CLAUDE_CODE_OAUTH_TOKEN', result.reason)
+        self.assertIsNone(run.seen)
 
-    def test_stops_at_time_limit(self):
-        ticks = iter([0, 0, agent.MAX_SECONDS])
-        _, result = self.run_agent([response([tool_use(query='q', start='s', end='e', step_seconds=60)])] * 3,
-                                   clock=lambda: next(ticks))
+    def test_timeout_stops_and_keeps_calls(self):
+        call = {'name': 'loki_query_range', 'input': {}, 'error': False}
+        result = self.run_agent(FakeRun(calls=[call], raise_error=subprocess.TimeoutExpired('claude', 600)))
+        self.assertEqual((result.status, len(result.tool_calls)), ('stopped', 1))
         self.assertIn('시간 상한', result.reason)
 
-    def test_refusal_max_tokens_and_bad_output_fail(self):
-        for content, stop, reason in (([], 'refusal', '거절'), ([text('{')], 'max_tokens', '응답 길이'),
-                                      ([text('결론은')], 'end_turn', 'JSON이 아님'),
-                                      ([text('{"title": "x"}')], 'end_turn', '없음')):
-            _, result = self.run_agent([response(content, stop)])
+    def test_failures(self):
+        for output, reason in (('not json', 'JSON이 아님'),
+                               ({'subtype': 'error_during_execution', 'is_error': True, 'result': 'boom'}, 'error_during_execution'),
+                               ({'subtype': 'success', 'is_error': False, 'structured_output': None}, '조사 실패'),
+                               ({'subtype': 'success', 'is_error': False, 'structured_output': {'title': 'x'}}, '없음')):
+            result = self.run_agent(FakeRun(output=output))
             self.assertEqual(result.status, 'failed')
             self.assertIn(reason, result.reason)
 
-    def test_pause_turn_continues(self):
-        _, result = self.run_agent([response([], 'pause_turn'), response([text(json.dumps(RESULT))], 'end_turn')])
-        self.assertEqual((result.status, result.turns), ('completed', 2))
+
+class McpServerTest(unittest.TestCase):
+    def server(self, tools=None, max_calls=20):
+        self.calls = Path(tempfile.mkdtemp()) / 'calls.jsonl'
+        return agent_mcp.Server(tools or Tools(FakeProm()), self.calls, max_calls)
+
+    def test_handshake_and_tool_list(self):
+        stdin = io.StringIO('\n'.join(json.dumps(m) for m in (
+            {'jsonrpc': '2.0', 'id': 1, 'method': 'initialize', 'params': {'protocolVersion': '2025-06-18'}},
+            {'jsonrpc': '2.0', 'method': 'notifications/initialized'},
+            {'jsonrpc': '2.0', 'id': 2, 'method': 'tools/list'},
+            {'jsonrpc': '2.0', 'id': 3, 'method': 'resources/list'})) + '\n')
+        stdout = io.StringIO()
+        agent_mcp.serve(self.server(), stdin, stdout)
+        replies = [json.loads(line) for line in stdout.getvalue().splitlines()]
+        self.assertEqual([r['id'] for r in replies], [1, 2, 3])  # 알림에는 응답하지 않는다
+        self.assertEqual(replies[0]['result']['protocolVersion'], '2025-06-18')
+        self.assertEqual([t['name'] for t in replies[1]['result']['tools']],
+                         ['prometheus_query_range', 'loki_query_range', 'deploy_history'])
+        self.assertIn('inputSchema', replies[1]['result']['tools'][0])
+        self.assertEqual(replies[2]['error']['code'], -32601)
+
+    def test_tool_call_result_error_and_record(self):
+        server = self.server()
+        ok = server.handle({'jsonrpc': '2.0', 'id': 1, 'method': 'tools/call', 'params': {
+            'name': 'prometheus_query_range', 'arguments': {'query': 'up', 'start': '2026-12-04T09:00:00+09:00',
+                                                            'end': '2026-12-04T10:00:00+09:00', 'step_seconds': 60}}})
+        self.assertFalse(ok['result']['isError'])
+        bad = server.handle({'jsonrpc': '2.0', 'id': 2, 'method': 'tools/call',
+                             'params': {'name': 'restart_server', 'arguments': {}}})
+        self.assertTrue(bad['result']['isError'])
+        self.assertEqual([json.loads(l)['name'] for l in self.calls.read_text().splitlines()],
+                         ['prometheus_query_range', 'restart_server'])
+
+    def test_call_budget(self):
+        server = self.server(max_calls=1)
+        call = {'jsonrpc': '2.0', 'method': 'tools/call',
+                'params': {'name': 'deploy_history', 'arguments': {'start': 'x', 'end': 'y'}}}
+        server.handle({**call, 'id': 1})
+        over = server.handle({**call, 'id': 2})
+        self.assertTrue(over['result']['isError'])
+        self.assertIn('조사 예산', over['result']['content'][0]['text'])
 
 
 class FakeProm:
@@ -331,14 +364,14 @@ class WatchDeploysTest(unittest.TestCase):
 class RespondTest(unittest.TestCase):
     def test_normal_daily_does_not_call_model_or_discord(self):
         args = NS(agent_db=':memory:', env_file=Path('/nonexistent'), dry_run=False)
-        with patch.object(agent, 'create_client') as create, redirect_stdout(io.StringIO()):
+        with patch.object(agent, 'investigate') as create, redirect_stdout(io.StringIO()):
             self.assertEqual(cli.respond(args, verdict('normal', 'daily'), NOW), 0)
         create.assert_not_called()
 
     def test_deploy_keep_reports_verdict_without_model(self):
         args = NS(agent_db=':memory:', env_file=Path('/nonexistent'), dry_run=True)
         out = io.StringIO()
-        with patch.object(agent, 'create_client') as create, redirect_stdout(out):
+        with patch.object(agent, 'investigate') as create, redirect_stdout(out):
             self.assertEqual(cli.respond(args, verdict('normal', 'deploy'), NOW), 0)
         create.assert_not_called()
         self.assertIn('조건을 충족한 규칙이 없어 조사하지 않았습니다', out.getvalue())

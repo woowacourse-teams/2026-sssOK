@@ -12,7 +12,7 @@ StateDirectory=sssok-ops-report
 StateDirectoryMode=0700
 UMask=0077
 Environment=PYTHONDONTWRITEBYTECODE=1
-ExecStart=/opt/sssok-ops-agent/venv/bin/python -B -m ops_report investigate --trigger daily
+ExecStart=/usr/bin/python3 -B -m ops_report investigate --trigger daily
 TimeoutStartSec=20min
 NoNewPrivileges=yes
 PrivateTmp=yes

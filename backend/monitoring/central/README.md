@@ -208,46 +208,59 @@ Prometheus·DB·웹훅 설정을 점검한다. 자동 CD 성공 판정에는 연
 
 ### 1차 조사 에이전트
 
-이상(배포 계기면 롤백 권고)으로 판정되면 Claude(`claude-opus-5-5`)가 읽기 전용 도구로 지표·로그·배포 이력을 조사하고,
-결과를 GitHub 이슈와 디스코드(#지표-매일-요약)로 알린다. 판정이 정상이면 모델을 부르지 않는다.
+이상(배포 계기면 롤백 권고)으로 판정되면 중앙 서버에서 Claude Code를 비대화 모드(`claude -p`, 모델 `claude-opus-5-5`)로
+실행해 읽기 전용 도구로 지표·로그·배포 이력을 조사하고, 결과를 GitHub 이슈와 디스코드(#지표-매일-요약)로 알린다.
+판정이 정상이면 Claude를 부르지 않는다.
 
 | 상황 | 명령 |
 | --- | --- |
-| 배포 후 30분 감시(5분마다, timer) | `/opt/sssok-ops-agent/venv/bin/python -B -m ops_report watch-deploys` |
-| 전날 하루 판정·조사(09:10, timer) | `... -m ops_report investigate --trigger daily` |
-| 수동 조사(쓰기 없이 출력만) | `... -m ops_report investigate --trigger alert --end <시각> --minutes 60 --dry-run` |
+| 배포 후 30분 감시(5분마다, timer) | `python3 -B -m ops_report watch-deploys` |
+| 전날 하루 판정·조사(09:10, timer) | `python3 -B -m ops_report investigate --trigger daily` |
+| 수동 조사(쓰기 없이 출력만) | `python3 -B -m ops_report investigate --trigger alert --end <시각> --minutes 60 --dry-run` |
 | 실행 기록 | `sqlite3 /var/lib/sssok-ops-report/agent.sqlite3 'select * from agent_runs order by id desc limit 10'` |
 
-- **권한**: 에이전트에게 주는 도구는 `prometheus_query_range`, `loki_query_range`, `deploy_history` 세 개이고 모두 GET
-  조회다. 이슈 등록·댓글·디스코드 발송은 조사가 끝난 뒤 코드(`agent_report.py`)가 한다. 모델 출력과 상관없이
-  배포·재시작·DB 쓰기는 일어날 수 없다. GitHub 토큰도 이 저장소의 Contents 읽기 + Issues 쓰기만 준다.
+- **비용**: API 키가 아니라 Claude 구독의 장기 토큰(`claude setup-token`)으로 인증한다. 구독 사용량 안에서 돌고 API
+  사용료는 없다. 실수로 API 과금으로 바뀌지 않도록 `claude`에는 `ANTHROPIC_API_KEY`를 넘기지 않는다.
+- **권한**: Claude Code 기본 도구(Bash·파일·웹)는 모두 끄고(`--tools ""`), MCP 서버(`agent_mcp.py`)의
+  `prometheus_query_range`, `loki_query_range`, `deploy_history` 세 개만 허용한다(`--strict-mcp-config`,
+  `--permission-mode dontAsk`). 모두 GET 조회다. 이슈 등록·댓글·디스코드 발송은 조사가 끝난 뒤 코드(`agent_report.py`)가
+  한다. 모델 출력과 상관없이 배포·재시작·DB 쓰기는 일어날 수 없다. GitHub 토큰도 이 저장소의 Contents 읽기 + Issues 쓰기만 준다.
+- **격리**: 빈 임시 작업 폴더에서 실행하고, 사용자 설정·CLAUDE.md·세션 기록을 읽거나 남기지 않는다
+  (`--setting-sources ""`, `--no-session-persistence`, 설정 폴더는 `/var/lib/sssok-ops-report/claude-home`).
 - **이슈 규칙**: bug 템플릿, `[BE]` 접두사, `bug`·`backend`·`agent-report` 라벨. 같은 규칙 묶음의 열린
   `agent-report` 이슈가 있으면 댓글로 덧붙인다. 하루(KST) 3건을 넘으면 디스코드로만 알린다. 담당자·우선순위·닫기는
   사람이 한다.
-- **상한**: 1회 조사 20회차, 토큰 400,000(캐시 읽기 제외 입력 + 출력), 600초. 넘으면 그때까지의 판정과 중단 사유로
-  이슈를 남긴다. 도구 결과는 시계열 10개·점 240개·로그 100줄·12,000자로 자른다.
+- **상한**: 1회 조사 도구 호출 20회(넘으면 MCP 서버가 마무리하라는 오류를 돌려준다), 600초(넘으면 중단). 중단되면
+  그때까지의 판정과 사유로 이슈를 남긴다. 도구 결과는 시계열 10개·점 240개·로그 100줄·12,000자로 자른다.
 - **배포 감지**: `process_start_time_seconds`가 바뀌면 배포로 본다. 장애로 인한 재시작도 같이 감시된다. 2시간보다
   오래된 시작 시각(설치 직후 등)은 판정하지 않는다. Alertmanager 알림 계기는 아직 연결하지 않았다.
-- **거절 대비**: 모델이 요청을 거절하면 서버가 대체 모델로 다시 처리하도록 `fallbacks: "default"`를 켰다.
+- **실행 환경**: 표준 라이브러리만 쓰므로 서버 기본 Python 3.9로 돈다. `claude` 경로는 기본
+  `/home/ec2-user/.local/bin/claude`이고 `--claude` 또는 `SSSOK_CLAUDE`로 바꾼다.
 
 설치(중앙 서버, 최초 1회):
 
 ```bash
-sudo dnf install -y python3.11
-sudo python3.11 -m venv /opt/sssok-ops-agent/venv
-sudo /opt/sssok-ops-agent/venv/bin/pip install 'anthropic==2.17.0'
-# .env에 ANTHROPIC_API_KEY, OPS_AGENT_GITHUB_TOKEN 추가(값은 저장소·로그에 남기지 않는다)
-gh label create agent-report --description '운영 이상 조사 에이전트가 등록한 이슈'
+# 1) 로컬(구독 계정으로 로그인된 PC)에서 장기 토큰 발급: 출력된 sk-ant-oat01-... 값을 복사
+claude setup-token
+# 2) 중앙 서버에 Claude Code 설치(ec2-user)
+curl -fsSL https://claude.ai/install.sh | bash
+# 3) .env에 CLAUDE_CODE_OAUTH_TOKEN, OPS_AGENT_GITHUB_TOKEN 추가(편집기로. 값은 저장소·로그·셸 기록에 남기지 않는다)
+nano /home/ec2-user/monitoring/.env
+# 4) 쓰기 없이 확인 후 타이머 켜기
 cd /home/ec2-user/monitoring
-/opt/sssok-ops-agent/venv/bin/python -B -m ops_report investigate --trigger deploy --dry-run   # 쓰기 없이 확인
+python3 -B -m ops_report investigate --trigger alert --minutes 60 --dry-run
 sudo cp ops_report/sssok-ops-agent-*.{service,timer} /etc/systemd/system/
 sudo systemctl daemon-reload
 sudo systemctl enable --now sssok-ops-agent-deploy.timer sssok-ops-agent-daily.timer
 ```
 
-검증: `python3 -B test-ops-agent.py`(루프·상한·도구 제한·중복 방지). 실제 SDK 호환은 `python:3.12` 컨테이너에
-`anthropic==2.17.0`을 설치하고 가짜 API 서버로 두 회차(도구 호출 → JSON 결과)를 돌려 요청 형태와 생각 블록 재전송을
-확인했다. 실제 Claude API·운영 Prometheus·GitHub 호출은 아직 하지 않았다.
+`agent-report` 라벨은 저장소에 만들어 두었다(2026-12-05).
+
+검증: `python3 -B test-ops-agent.py`(실행 옵션·API 키 미전달·상한·MCP 서버·도구 제한·중복 방지).
+로컬 E2E(2026-12-05): 실제 Claude Code 2.1.226 `claude -p`를 가짜 Prometheus(업로드 거절 비율 0.4%→18%)에 연결해
+돌렸다. 모델은 MCP 도구 3개만 호출했고(약 20회, 상한 도달 후 마무리), `structured_output`으로 가설·근거·확인 항목이
+돌아왔으며 임시 작업 폴더는 지워졌다. 로컬 로그인으로 돌려 확인했으므로 서버의 `CLAUDE_CODE_OAUTH_TOKEN` 인증과
+실제 운영 Prometheus·Loki·GitHub 호출은 설치 때 dry-run으로 확인한다.
 
 ## 모니터링 기본 주소 전환 (#468)
 
