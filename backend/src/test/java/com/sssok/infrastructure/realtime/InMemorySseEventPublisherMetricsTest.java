@@ -13,8 +13,10 @@ import io.micrometer.core.instrument.simple.SimpleMeterRegistry;
 import java.time.Instant;
 import java.util.Map;
 import java.util.Optional;
+import java.util.concurrent.atomic.AtomicLong;
 import org.junit.jupiter.api.BeforeEach;
 import org.junit.jupiter.api.Test;
+import org.springframework.test.util.ReflectionTestUtils;
 
 // 발행 구간 지표(#833)가 발행·heartbeat·실패한 send 마다 남는지 본다.
 // 연결 전 SseEmitter 는 send 를 버퍼에 쌓아 성공하고, complete() 한 SseEmitter 는 send 가 실패한다.
@@ -29,7 +31,12 @@ class InMemorySseEventPublisherMetricsTest {
 
     @BeforeEach
     void setUp() {
-        when(roomEvents.save(any())).thenAnswer(invocation -> invocation.getArgument(0));
+        AtomicLong ids = new AtomicLong();
+        when(roomEvents.save(any())).thenAnswer(invocation -> {
+            RoomEventJpaEntity event = invocation.getArgument(0);
+            ReflectionTestUtils.setField(event, "id", ids.incrementAndGet());
+            return event;
+        });
         when(roomMembers.findByRoomIdAndMemberId(ROOM_ID, 2L))
             .thenReturn(Optional.of(RoomMember.reconstruct(10L, ROOM_ID, 2L, Instant.now())));
         when(roomMembers.findByRoomIdAndMemberId(ROOM_ID, 3L))

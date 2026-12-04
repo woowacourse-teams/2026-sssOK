@@ -945,6 +945,64 @@
           "range": true
         }
       ]
+    },
+    {
+      "id": 18,
+      "title": "SSE 발행 · 이벤트 종류별 실패 / 커넥션 타임아웃",
+      "type": "timeseries",
+      "gridPos": {
+        "x": 12,
+        "y": 63,
+        "w": 12,
+        "h": 8
+      },
+      "datasource": {
+        "type": "prometheus",
+        "uid": "prometheus"
+      },
+      "description": "발행 한 건의 결과 중 error. 커밋 뒤 전송 실패나 media.ready 를 다시 읽을 트랜잭션을 못 연 경우처럼 요청 응답에 드러나지 않는 실패가 여기 쌓인다. 0 이 아니면 그 이벤트는 실시간으로 빠졌고 재연결 replay 로만 받는다. 커넥션 타임아웃은 풀에서 3초 안에 커넥션을 못 받은 횟수.",
+      "fieldConfig": {
+        "defaults": {
+          "unit": "short",
+          "min": 0,
+          "noValue": "데이터 없음",
+          "custom": {
+            "drawStyle": "line",
+            "lineWidth": 1,
+            "fillOpacity": 5,
+            "spanNulls": false
+          }
+        },
+        "overrides": []
+      },
+      "options": {
+        "legend": {
+          "displayMode": "table",
+          "placement": "bottom",
+          "calcs": [
+            "lastNotNull",
+            "max"
+          ]
+        },
+        "tooltip": {
+          "mode": "multi",
+          "sort": "desc"
+        }
+      },
+      "targets": [
+        {
+          "refId": "A",
+          "expr": "sum by (event_type) (increase(sssok_sse_publish_total{job=\"sssok-backend\",environment=\"$environment\",outcome=\"error\"}[$__rate_interval]))",
+          "legendFormat": "{{event_type}} 실패",
+          "range": true
+        },
+        {
+          "refId": "B",
+          "expr": "sum(increase(hikaricp_connections_timeout_total{job=\"sssok-backend\",environment=\"$environment\"}[$__rate_interval]))",
+          "legendFormat": "커넥션 타임아웃",
+          "range": true
+        }
+      ]
     }
   ]
 }

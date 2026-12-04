@@ -28,6 +28,20 @@ public class SsePublishMetrics {
         Gauge.builder("sssok.sse.connections", connections).register(registry);
     }
 
+    // 발행 한 건의 결과. 커밋 뒤 전송은 실패해도 요청에 드러나지 않으므로 여기서 센다(#924).
+    // 처음 실패한 순간에도 증가분이 보이도록 같은 이벤트 종류의 두 결과를 함께 등록한다.
+    public void recordPublish(String eventType, boolean success) {
+        Counter succeeded = publishCounter(eventType, "success");
+        Counter failed = publishCounter(eventType, "error");
+        (success ? succeeded : failed).increment();
+    }
+
+    private Counter publishCounter(String eventType, String outcome) {
+        return Counter.builder("sssok.sse.publish")
+            .tags("event_type", eventType, "outcome", outcome)
+            .register(registry);
+    }
+
     // 모니터에 들어가기까지 기다린 시간. 같은 방 발행·구독 등록이 겹치면 늘어난다.
     public void recordLockWait(String eventType, long nanos) {
         timer("sssok.sse.publish.lock.wait", "event_type", eventType).record(nanos, TimeUnit.NANOSECONDS);
