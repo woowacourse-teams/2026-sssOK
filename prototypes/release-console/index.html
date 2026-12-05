@@ -1,0 +1,82 @@
+<!doctype html>
+<html lang="ko">
+<head>
+  <meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1">
+  <meta name="theme-color" content="#ffffff"><title>쏙 · 릴리스 콘솔</title>
+  <link rel="icon" href="../../frontend/public/icons/icon-192.png">
+  <link rel="stylesheet" href="console.css">
+  <link rel="stylesheet" href="https://cdn.jsdelivr.net/gh/orioncactus/pretendard@v1.3.9/dist/web/variable/pretendardvariable-dynamic-subset.min.css" media="screen">
+</head>
+<body>
+<header><nav class="wrap bar" aria-label="릴리스 콘솔"><a class="brand" href="#top"><img src="../../frontend/public/icons/icon-192.png" alt="">쏙</a><span class="divider"></span><span>2026-sssOK</span><button id="connect" class="quiet"><span data-icon="spark"></span><span id="provider-nav">내 AI 설정</span></button></nav></header>
+<main class="wrap" id="top">
+  <section class="heading"><div><h1>릴리스 콘솔</h1></div><button id="restart" class="quiet"><span data-icon="reset"></span>시연 초기화</button></section>
+  <nav class="view-switch" aria-label="진행 상태 보기"><button id="demo-view" aria-pressed="true">릴리스 시연</button><button id="verify-view" aria-pressed="false">변경 검증</button><button id="live-view" aria-pressed="false">GitHub 실시간</button></nav>
+  <div id="demo-panel">
+  <section class="pipeline" aria-labelledby="pipe-title">
+    <div class="release-header"><div><p>배포 경로</p><h2 id="pipe-title">릴리스 1.18.0</h2></div><span class="release-context">1.17.0에서 승격 · 시연</span></div>
+    <div class="branch-map" aria-label="준비 브랜치에서 운영 서버까지의 배포 경로">
+      <div class="origin-stop"><span class="rail-dot origin"></span><strong>준비 브랜치</strong><small>이슈 #910</small></div>
+      <div id="stations" aria-label="PR 대상 브랜치"></div>
+      <div class="prod-stop" id="production"><span class="rail-dot env"></span><strong>운영 서버</strong><small id="prod-state">배포 대기</small></div>
+    </div>
+    <div class="route-caption"><span id="route-description" aria-live="polite"></span></div>
+  </section>
+  <section class="scope" aria-label="릴리스 변경 범위">
+    <div><h2>주요 변경</h2><p>WebP·HEIC·HEIF 사진 업로드 지원</p><div class="patch-links"><a href="https://github.com/woowacourse-teams/2026-sssOK/pull/894" target="_blank" rel="noopener">파일 선택 #894 ↗</a><a href="https://github.com/woowacourse-teams/2026-sssOK/pull/883" target="_blank" rel="noopener">업로드·후처리 #883 ↗</a></div></div>
+    <div><h2>서비스 버전</h2><dl class="versions"><div><dt>백엔드</dt><dd>7.2.5 → <b>7.3.0</b></dd></div><div><dt>프론트엔드</dt><dd>2.11.0 → <b>2.12.0</b></dd></div></dl></div>
+    <a class="compare" href="https://github.com/woowacourse-teams/2026-sssOK/compare/release-v1.17.0...release-v1.18.0" target="_blank" rel="noopener">전체 변경 비교 ↗</a>
+  </section>
+  <section class="workspace">
+    <article class="card detail"><div class="card-heading"><h2 id="detail-title">릴리스 준비</h2></div><div class="content" id="detail" aria-live="polite"></div></article>
+    <aside class="card assistant"><div class="card-heading"><h2 id="analysis-title">변경 요약</h2></div>
+      <div class="content"><p id="analysis-copy"></p>
+      <details class="source"><summary id="source"></summary><pre id="evidence"></pre></details>
+      <div class="result" id="result" role="status" hidden></div><button id="analyze" class="secondary"></button><p class="hint" id="send-hint"></p><button id="open-verify" class="quiet">현재 작업 사본 테스트하기 →</button></div>
+    </aside>
+  </section>
+  <details id="pr-review" class="card pr-review"><summary><span id="review-label">준비 PR 본문</span><span class="pr-reference">원문 · 초안</span></summary>
+    <div class="pr-tools"><a id="original-link" target="_blank" rel="noopener">GitHub 원문 ↗</a><span id="skill-label"></span></div>
+    <div class="pr-tabs" aria-label="표시할 PR 본문"><button id="show-original" aria-pressed="true">기존 본문</button><button id="show-draft" aria-pressed="false">초안 검토</button></div>
+    <div id="pr-document"></div>
+    <div id="draft-controls" hidden><button class="secondary" id="generate-draft">초안 생성</button><small>선택한 CLI에 스킬 원문, 팀 템플릿, 기존 PR을 전달합니다.</small></div>
+  </details>
+  <details class="card history"><summary>실행 기록 <span id="event-count"></span></summary><ol id="events"></ol></details>
+  </div>
+  <section id="verify-panel" hidden aria-label="변경 검증">
+    <article class="card"><div class="card-heading"><h2>변경 테스트</h2></div><div class="content">
+      <p id="check-scope" role="status"></p><p class="hint">origin/main과의 공통 조상부터 현재 로컬 파일까지 비교합니다. 변경 경로에 연결된 검사를 실행합니다. 브라우저 E2E와 운영 부하 테스트는 실행 범위에서 제외됩니다.</p>
+      <details class="source" id="uncovered-detail" hidden><summary>테스트 미연결 경로</summary><p id="uncovered-paths"></p></details>
+      <ul class="checklist" id="real-checks"></ul>
+      <div class="verify-actions"><button class="primary" id="run-checks">변경 테스트 실행</button><button class="secondary" id="brief-checks" hidden>결과 브리핑</button></div>
+      <p id="brief-note" class="hint" hidden>선택한 AI에 브랜치·커밋, 실행 항목, 상태, 환경 오류와 소요 시간을 보냅니다. 상세 로그는 로컬에서 확인할 수 있습니다.</p>
+      <div class="result" id="check-answer" role="status" hidden></div>
+    </div></article>
+    <article class="card"><div class="card-heading"><h2>배포 전후 운영 지표</h2></div><div class="content">
+      <p>운영 트래픽이 새 버전으로 전환된 시각을 입력하면 직전 5분과 직후 5분의 API 지표를 비교합니다.</p>
+      <div class="verify-actions"><label for="deployed-at">전환 시각 (내 시간대)</label><input type="datetime-local" step="1" id="deployed-at"><button id="observe" class="secondary">운영 지표 조회</button></div>
+      <p id="observation-state" role="status">조회 대기</p><div id="observation-rows"></div>
+      <details class="source"><summary>롤백 검토 기준</summary><p>팀의 운영 경보는 최근 5분 요청이 20건 이상이고 5xx 비율이 5%를 초과하면 발생합니다. 배포 전부터 발생한 오류인지, 업로드 등 주요 API에 집중되는지 확인한 뒤 기존 블루·그린 롤백 절차를 사용하세요.</p></details>
+    </div></article>
+  </section>
+  <section id="live-panel" hidden class="card">
+    <div class="card-heading"><span class="iconbox" data-icon="branch"></span><h2>GitHub Actions</h2><span id="delivery-state" role="status"></span></div>
+    <div class="content"><p id="delivery-note"></p><div id="live-runs"></div>
+    <details class="source"><summary>로컬 웹훅 연결 방법</summary><ol class="setup-list">
+      <li>로컬 콘솔 서버를 시작할 때 환경 변수 <code>SSSOK_WEBHOOK_SECRET</code>에 웹훅 Secret을 설정하세요.</li>
+      <li>HTTPS 전달 주소를 웹훅 전용 수신기 <code>127.0.0.1:4874/github/webhook</code>에 연결하세요.</li>
+      <li>저장소 Webhooks에 전달 주소를 등록하고 같은 Secret, <code>application/json</code>, Workflow runs와 Workflow jobs 이벤트를 선택하세요.</li>
+    </ol></details></div>
+  </section>
+</main>
+<dialog id="settings" aria-labelledby="ai-title"><div class="dialog-head"><span class="iconbox ai" data-icon="spark"></span><form method="dialog"><button aria-label="닫기" class="close">×</button></form></div>
+  <h2 id="ai-title">내 AI 선택</h2><p>이 컴퓨터에서 쓰는 CLI를 선택하세요. 분석을 누르면 선택한 화면에 표시된 자료가 해당 AI 서비스로 전달됩니다.</p>
+  <div class="options" id="providers" role="group" aria-label="AI 도구"></div><p id="connection" role="status"></p><button id="refresh" class="secondary">연결 상태 다시 확인</button>
+</dialog>
+<script src="vendor/markdown-it/markdown-it.min.js"></script>
+<script src="markdown.js"></script>
+<script src="activity.js"></script>
+<script src="console.js"></script>
+<script src="pr-review.js"></script>
+<script src="verification.js"></script>
+</body></html>

@@ -1,0 +1,26 @@
+[
+  {
+    "baseRefName": "develop",
+    "body": "## 작업 내용\n- develop 에 쌓인 변경을 운영에 반영하기 전에 1.18.0 릴리스 버전을 확정합니다.\n- 누적된 백엔드 버전 의도(#881: minor)를 백엔드 버전에 반영하고, 통합 릴리스·프론트엔드 버전도 함께 올립니다.\n\n## 관련 이슈\nCloses #910\n\n## 작업 영역\n- [x] Frontend\n- [x] Backend\n\n## 백엔드 버전\n<!-- Backend 변경 시: bash .github/scripts/declare-backend-version.sh <이슈번호> <major|minor|patch> -->\n- [x] 백엔드 변경에 맞는 버전 의도 파일 추가 또는 백엔드 변경 없음\n\n## 변경 사항\n- [x] 통합 릴리스 버전 1.17.0 → 1.18.0 (`VERSION`)\n- [x] 백엔드 버전 7.2.5 → 7.3.0 (`backend/gradle.properties`), 반영한 의도 파일 `881.txt` 삭제\n- [x] 프론트엔드 버전 2.11.0 → 2.12.0 (`frontend/package.json`)\n\n## 테스트\n- [ ] 단위 테스트 작성/통과\n- [ ] 로컬 동작 확인\n- `check-backend-version-pr.sh` 로컬 실행 결과: `7.2.5 -> 7.3.0 (최소 7.3.0, minor 의도 1개 소비)` 통과\n\n## 리뷰 요청 사항 (선택)\n- 프론트엔드는 이번 묶음에 기능 추가(#892, #898, #900, #908 등)가 있어 minor 로 올렸습니다.",
+    "headRefName": "chore/common-#910-release-1-18-0",
+    "number": 911,
+    "title": "chore: 1.18.0 릴리스 버전 준비",
+    "url": "https://github.com/woowacourse-teams/2026-sssOK/pull/911"
+  },
+  {
+    "baseRefName": "main",
+    "body": "## 작업 내용\n- develop 에 쌓인 변경을 main 으로 승격합니다. (릴리스 1.18.0)\n- 병합 후 `main → deploy` PR 로 운영 배포를 진행합니다.\n\n## 관련 이슈\nRefs #910\n\n## 작업 영역\n- [x] Frontend\n- [x] Backend\n\n## 백엔드 버전\n- [x] 백엔드 변경에 맞는 버전 의도 파일 추가 또는 백엔드 변경 없음\n  - 릴리스 준비 PR(#911)에서 의도 1개(#881 minor)를 반영해 7.3.0 으로 확정했습니다.\n\n## 변경 사항\n**버전**\n- [x] 통합 1.17.0 → 1.18.0 / 백엔드 7.2.5 → 7.3.0 / 프론트엔드 2.11.0 → 2.12.0 (#910)\n\n**업로드**\n- [x] WebP·HEIC·HEIF 업로드 및 libvips 후처리 지원 (#883), 프론트 업로드 허용 (#894)\n\n**프론트엔드 기능**\n- [x] 홈 화면 대신 방 목록·랜딩으로 이동 (#892)\n- [x] 사진이 없는 방의 첫 화면 안내 (#898)\n- [x] 방 입장 이름 입력 시트 뒤에 갤러리 화면 표시 (#900)\n- [x] 초대 페이지 앱 설치 안내 개선 (#908)\n- [x] 미디어 뷰어 드래그 전환 및 역할 분리 (#890)\n- [x] 안드로이드 브라우저 저장을 ZIP 으로 통일 (#902)\n- [x] 사진 선택 버튼 터치 영역 확대 (#868)\n- [x] 방 공유 메뉴에서 다른 기기에서 이어하기 항목 제거 (#889)\n\n**디자인**\n- [x] 오류 상태 화면 디자인 통일 (#906)\n\n**버그 수정**\n- [x] 바텀시트가 키보드에 가려지는 문제 수정 (#885)\n- [x] 앱 바텀 시트 하단 여백 축소 (#904)\n- [x] 공유 메뉴를 터치로 열 때 첫 항목 강조 제거 (#897)\n- [x] 갤러리 이미지 순서 변경 수정 (#886)\n\n## 테스트\n- [x] 각 PR 에서 리뷰와 CI 통과 후 develop 에 병합됨\n- [ ] develop 최신 커밋(ac85589a) Backend CI 통과 확인\n\n## 리뷰 요청 사항 (선택)\n- **merge commit 으로 병합해 주세요 (squash 금지).** 릴리스 단위 이력을 남기기 위해서입니다.\n- 이미 리뷰된 코드라 재리뷰 없이 담당자가 병합합니다.",
+    "headRefName": "develop",
+    "number": 912,
+    "title": "deploy: develop 승격",
+    "url": "https://github.com/woowacourse-teams/2026-sssOK/pull/912"
+  },
+  {
+    "baseRefName": "deploy",
+    "body": "## 작업 내용\n- main 의 릴리스 1.18.0 을 운영 서버에 배포합니다.\n- 병합 시 `deploy-prod.yml` 이 실행되며, 헬스체크 성공 후 `release-v1.18.0`, `backend-v7.3.0`, `frontend-v2.12.0` 태그가 자동 생성됩니다.\n\n## 관련 이슈\nCloses #910\n\n## 작업 영역\n- [x] Frontend\n- [x] Backend\n\n## 백엔드 버전\n- [x] 백엔드 변경에 맞는 버전 의도 파일 추가 또는 백엔드 변경 없음 (7.3.0, #911 에서 확정)\n\n## 변경 사항\n- [x] develop → main 승격 PR #912 의 변경 전체 (상세 목록은 #912 참고)\n\n### 배포 영향\n- **DB 마이그레이션**: `V58__allow_additional_image_formats.sql` — `stored_file` 의 `ck_stored_file_type` 제약을 다시 만들어 `WEBP`, `HEIC`, `HEIF` 를 허용합니다. 기존 값은 모두 새 제약을 만족합니다.\n- **Dockerfile**: 운영 이미지에 `vips-heif` 패키지를 추가합니다 (HEIC·HEIF 디코딩).\n- **환경변수**: 서버 `.env` 에 새로 필요한 값은 없습니다. 모바일 `.env.example` 의 기본 웹 주소만 `/home` → `/rooms` 로 바뀌었습니다 (#892).\n- **compose**: 변경 없음\n\n## 테스트\n- [x] main 과 내용이 같은 develop(ac85589a)에서 백엔드·프론트엔드 CI, Flyway 검증, 버전 검증, dev 배포 성공\n- [ ] 운영 헬스체크 성공 및 릴리스 태그 생성 확인\n\n## 리뷰 요청 사항 (선택)\n- 이미 리뷰된 코드라 재리뷰 없이 담당자가 병합합니다.\n- 헬스체크가 실패하면 파이프라인이 직전 이미지로 자동 롤백합니다.",
+    "headRefName": "main",
+    "number": 913,
+    "title": "deploy: 운영 배포 1.18.0",
+    "url": "https://github.com/woowacourse-teams/2026-sssOK/pull/913"
+  }
+]
