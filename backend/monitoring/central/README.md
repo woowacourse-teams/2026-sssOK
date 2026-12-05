@@ -157,6 +157,121 @@ Prometheus·DB·웹훅 설정을 점검한다. 자동 CD 성공 판정에는 연
   예약 시각(09:00 KST = 00:00 UTC)을 로컬 확인했다.
 - 실제 운영 Prometheus 조회, 실제 Discord 수신, 서버 설치는 아직 하지 않았다. 위 설치 2·3단계에서 확인한다.
 
+## 운영 이상 판정 (#932)
+
+운영 이상 징후 1차 조사 에이전트의 첫 단계다. 관찰 구간의 쏙 서비스 지표를 **지난주 같은 시각**과 1분 간격으로
+비교하고, 조건이 몇 분 **연속으로** 이어졌는지로 판정한다. 판정은 규칙만으로 하고 LLM은 쓰지 않는다.
+이 명령 자체는 발송·이슈 등록을 하지 않는다(아래 조사 에이전트가 한다).
+
+| 상황 | 명령 |
+| --- | --- |
+| 지금부터 30분 전까지 판정(배포 후 감시) | `python3 -B -m ops_report anomaly --trigger deploy` |
+| 특정 구간 판정 | `anomaly --trigger alert --end 2026-12-04T10:00:00+09:00 --minutes 60` |
+| 에이전트 입력용 | `anomaly ... --json` — 이상·롤백 권고면 종료 코드 1 |
+| 기준선 측정 | `python3 -B -m ops_report anomaly-baseline --days 7 [--rule upload_rejected_ratio]` |
+
+- **규칙**: `ops_report/anomaly_rules.json`. 사용자 관점 완료 단계(업로드 접수, 썸네일, SSE 반영, 다운로드,
+  정리 배치)별로 지표·변화 폭(`threshold`)·상한(`ceiling`)·지속(`minutes`)·최소 표본(`min_volume`)을 둔다.
+  비율 지표의 변화 폭은 비율 차이다(0.01 = 1%p).
+- **판정**: 지속 시간을 채우면 `충족`(배포 계기면 롤백 권고), 절반 이상이면 `관찰 연장`, 조회 실패도 `관찰 연장`으로
+  올린다. 실패를 `유지`로 보고하지 않기 위해서다.
+- **기준값(2026-12-04 운영 측정)**: 운영 Prometheus의 최근 14일(보존 기간 전체)을 Grafana 데이터소스 프록시로
+  조회해 정했다. 아래 "근거" 절 참고. 트래픽이 아직 적어 지난주 같은 시각에 활동이 거의 없으므로 지난주 대비
+  변화 폭(`threshold`)은 쓰지 않고, 관측 최댓값에 여유를 둔 **상한(`ceiling`)**만 쓴다. 트래픽이 늘어
+  `anomaly-baseline`의 지난주 대비 차이 표본이 쌓이면 변화 폭을 더한다.
+#### 기준값 근거 (운영 2026-11-20 ~ 2026-12-04, 14일)
+
+운영 트래픽: 14일간 업로드 발급 1,531건·등록 1,011건, 썸네일 996건, 다운로드 26건. 업로드가 5분에 20건 이상인
+구간은 7일 중 9분뿐이다(몰아서 올리는 묶음 업로드 위주). HTTP 5xx 비율 최댓값 0.
+
+| 규칙 | 14일 관측 | 상한 · 지속 · 최소 표본 | 정한 이유 |
+| --- | --- | --- | --- |
+| 업로드 거절 비율 | 거절 0건 | 5% · 5분 · 5분에 20건 | 기존 5xx 알림 기준(5%)과 맞춤. 묶음 업로드가 5~10분이라 지속은 5분 |
+| 업로드 등록 평균 | 최대 0.087s | 1s · 5분 · 20건 | 관측 최대의 약 11배. 기존 응답 지연 알림 기준(1s)과 맞춤 |
+| 썸네일 준비 p95 | 최대 291s(300건 묶음 업로드 때), 996건 모두 300s 이내 | 600s · 10분 · 5건 | 묶음 업로드에서 정상적으로 수 분이 걸리므로 관측 최대의 2배. 600s는 지표 구간 경계 |
+| 가장 오래 기다린 썸네일 작업 | 최대 200s | 600s · 10분 | 관측 최대의 3배. 대기열이 멈춘 상태를 잡는다 |
+| 썸네일 실패 수(5분) | 14일 15건, 5분 최대 3건 | 5건 · 5분 | 평소 일시 실패(재시도 60회)보다 많은 연속 실패 |
+| 다운로드 거절 수(5분) | 0건 | 2건 · 5분 | 한 번도 없던 동시 처리 제한 거절이 3건 이상 |
+| 다운로드 대기 p95 | 최대 0.955s, 26건 모두 1s 이내 | 10s · 5분 · 1건 | 관측 최대의 약 10배. 건수가 적어 한 건도 본다 |
+| 다운로드 실패 비율 | 26건 중 1건 | 50% · 5분 · 4건 | 표본이 적어 한 건 실패로는 울리지 않게 2건 이상 실패를 요구 |
+| 정리 배치 경과 시간 | 최대 20s | 120s · 5분 | 배치가 6배 넘게 멈춘 상태 |
+| SSE 전송 실패 비율·전달 평균 | **운영에 지표 없음** | 미확정 | SSE 지표(#833)가 아직 운영에 배포되지 않아 근거가 없다. 배포 뒤 측정해 정한다 |
+
+- **백테스트**: 위 기준을 같은 14일에 1분 간격으로 다시 적용했을 때 **울린 규칙 0건**(오탐 없음). 다만 이 기간에
+  실제 장애가 없어서, 장애를 잡아내는지(재현율)는 아직 확인하지 못했다. 과거 장애 구간이 보존 기간 밖이라
+  장애가 생기면 그 구간으로 다시 확인한다.
+
+- **기준선 기간**: 중앙 Prometheus 보존 기간이 15일이라 비교 대상은 지난주 같은 시각 하나이고, 측정 기간은
+  최대 7일이다. 이슈에 적은 "최근 4주" 기준선은 보존 기간을 늘리거나 일간 집계 DB를 쓰는 방식으로 따로 정한다.
+- **검증**: `python3 -B test-ops-report-anomaly.py`. 규칙 조회식 문법은 promtool로 확인했고, 실제 운영 지표 이름과
+  일치하는지는 서버에서 `anomaly-baseline`을 처음 돌릴 때 확인한다(값이 없으면 `samples: 0`).
+
+### 1차 조사 에이전트
+
+이상(배포 계기면 롤백 권고)으로 판정되면 중앙 서버에서 Claude Code를 비대화 모드(`claude -p`, 모델 `claude-opus-5-5`)로
+실행해 읽기 전용 도구로 지표·로그·배포 이력을 조사하고, 결과를 GitHub 이슈와 디스코드(#지표-매일-요약)로 알린다.
+판정이 정상이면 Claude를 부르지 않는다.
+
+| 상황 | 명령 |
+| --- | --- |
+| 배포 후 30분 감시(5분마다, timer) | `python3 -B -m ops_report watch-deploys` |
+| 전날 하루 판정·조사(09:10, timer) | `python3 -B -m ops_report investigate --trigger daily` |
+| 수동 조사(쓰기 없이 출력만) | `python3 -B -m ops_report investigate --trigger alert --end <시각> --minutes 60 --dry-run` |
+| 실행 기록 | `sqlite3 /var/lib/sssok-ops-report/agent.sqlite3 'select * from agent_runs order by id desc limit 10'` |
+
+- **비용**: API 키가 아니라 Claude 구독의 장기 토큰(`claude setup-token`)으로 인증한다. 구독 사용량 안에서 돌고 API
+  사용료는 없다. 실수로 API 과금으로 바뀌지 않도록 `claude`에는 `ANTHROPIC_API_KEY`를 넘기지 않는다.
+- **권한**: Claude Code 기본 도구(Bash·파일·웹)는 모두 끄고(`--tools ""`), MCP 서버(`agent_mcp.py`)의
+  `prometheus_query_range`, `loki_query_range`, `deploy_history` 세 개만 허용한다(`--strict-mcp-config`,
+  `--permission-mode dontAsk`). 모두 GET 조회다. 이슈 등록·댓글·디스코드 발송은 조사가 끝난 뒤 코드(`agent_report.py`)가
+  한다. 모델 출력과 상관없이 배포·재시작·DB 쓰기는 일어날 수 없다. GitHub 토큰도 이 저장소의 Contents 읽기 + Issues 쓰기만 준다.
+- **격리**: 빈 임시 작업 폴더에서 실행하고, 사용자 설정·CLAUDE.md·세션 기록을 읽거나 남기지 않는다
+  (`--setting-sources ""`, `--no-session-persistence`, 설정 폴더는 `/var/lib/sssok-ops-report/claude-home`).
+- **이슈 규칙**: bug 템플릿, `[BE]` 접두사, `bug`·`backend`·`agent-report` 라벨. 같은 규칙 묶음의 열린
+  `agent-report` 이슈가 있으면 댓글로 덧붙인다. 하루(KST) 3건을 넘으면 디스코드로만 알린다. 담당자·우선순위·닫기는
+  사람이 한다.
+- **상한**: 1회 조사 도구 호출 20회(넘으면 MCP 서버가 마무리하라는 오류를 돌려준다), 600초(넘으면 중단). 중단되면
+  그때까지의 판정과 사유로 이슈를 남긴다. 도구 결과는 시계열 10개·점 240개·로그 100줄·12,000자로 자른다.
+- **배포 감지**: `process_start_time_seconds`가 바뀌면 배포로 본다. 장애로 인한 재시작도 같이 감시된다. 2시간보다
+  오래된 시작 시각(설치 직후 등)은 판정하지 않는다. Alertmanager 알림 계기는 아직 연결하지 않았다.
+- **실행 환경**: 표준 라이브러리만 쓰므로 서버 기본 Python 3.9로 돈다. `claude` 경로는 기본
+  `/home/ec2-user/.local/bin/claude`이고 `--claude` 또는 `SSSOK_CLAUDE`로 바꾼다.
+
+설치(중앙 서버, 최초 1회):
+
+```bash
+# 1) 로컬(구독 계정으로 로그인된 PC)에서 장기 토큰 발급: 출력된 sk-ant-oat01-... 값을 복사
+claude setup-token
+# 2) 중앙 서버에 Claude Code 설치(ec2-user)
+curl -fsSL https://claude.ai/install.sh | bash
+# 3) .env에 CLAUDE_CODE_OAUTH_TOKEN, OPS_AGENT_GITHUB_TOKEN 추가(편집기로. 값은 저장소·로그·셸 기록에 남기지 않는다)
+nano /home/ec2-user/monitoring/.env
+# 4) 쓰기 없이 확인 후 타이머 켜기
+cd /home/ec2-user/monitoring
+python3 -B -m ops_report investigate --trigger alert --minutes 60 --dry-run
+sudo cp ops_report/sssok-ops-agent-*.{service,timer} /etc/systemd/system/
+sudo systemctl daemon-reload
+sudo systemctl enable --now sssok-ops-agent-deploy.timer sssok-ops-agent-daily.timer
+```
+
+`agent-report` 라벨은 저장소에 만들어 두었다(2026-12-05).
+
+검증: `python3 -B test-ops-agent.py`(실행 옵션·API 키 미전달·상한·MCP 서버·도구 제한·중복 방지).
+로컬 E2E(2026-12-05): 실제 Claude Code 2.1.226 `claude -p`를 가짜 Prometheus(업로드 거절 비율 0.4%→18%)에 연결해
+돌렸다. 모델은 MCP 도구 3개만 호출했고(약 20회, 상한 도달 후 마무리), `structured_output`으로 가설·근거·확인 항목이
+돌아왔으며 임시 작업 폴더는 지워졌다. 로컬 로그인으로 돌려 확인했으므로 서버의 `CLAUDE_CODE_OAUTH_TOKEN` 인증과
+실제 운영 Prometheus·Loki·GitHub 호출은 설치 때 dry-run으로 확인한다.
+
+서버 시험(2026-12-05, 중앙 서버 ec2-user, CD 폴더와 분리한 브랜치 clone, Claude Code 2.1.337):
+
+| 시험 | 결과 |
+| --- | --- |
+| 어제 하루 실제 판정(`--trigger daily --dry-run`) | 유지. 업로드 0건이라 업로드 규칙 3개는 값 없음, SSE 2개 미확정. Claude 미호출 |
+| 강제 이상(`media_sweep_staleness` 상한 0초) 조사 | 구독 토큰 인증 성공, 도구 9회·회차 11·토큰 약 8만(캐시 읽기 5.3만). 경과 시간이 11~20초로 정상임을 실데이터로 확인해 규칙 설정 오탐으로 결론(확신도 high). 이슈·디스코드 미리보기 생성 |
+| 메모리(3초 간격) | 사용 가능 375MB → 최저 178MB, 스왑 사용 0 |
+
+GitHub 토큰(조직 승인 대기)이 없어 배포 이력 조회와 실제 이슈 등록은 아직 확인하지 않았다. 미리보기는 토큰 없이도 돈다.
+
 ## 모니터링 기본 주소 전환 (#468)
 
 중앙 Grafana의 기본 주소는 `https://monitor.ssssok.com/`이다.
