@@ -52,6 +52,7 @@
 - 머지 조건: CodeRabbit 1차 리뷰 + CI 통과 + 대상 브랜치 최신 동기화, 그리고 대상별 승인 수
   - `develop` 대상: 승인 1명 필수
   - `main` 대상(`hotfix` 또는 `develop → main` 승격): 승인 없이도 머지 가능하지만, `hotfix → main` 은 관행으로 승인을 받는다
+- PR 생성 시 담당자와 성격·영역 라벨을 함께 지정한다. 릴리스 PR은 기능별 변경에 원본 PR과 확인된 관련 이슈 링크를 붙인다.
 - 리뷰어는 CODEOWNERS 로 자동 지정되므로 직접 지정하지 않는다
 - 자세히: [docs/collaboration/PR_GUIDE.md](docs/collaboration/PR_GUIDE.md)
 

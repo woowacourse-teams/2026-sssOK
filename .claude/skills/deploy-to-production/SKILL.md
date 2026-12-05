@@ -23,8 +23,8 @@ description: main 을 deploy 브랜치로 올려 실서버 배포를 트리거�
    - DB 마이그레이션 (`backend/src/main/resources/db/migration/`)
    - 환경변수 추가·변경 (`.env.prod.example`)
    - 인프라·컴포즈 설정 (`docker-compose.prod.yml`, `Dockerfile`)
-5. 나갈 변경 목록과 위 주의 항목을 보여주고 **PR을 만들지 확인받는다.**
-6. 승인되면 `main → deploy` PR을 만들고 링크를 알려준다.
+5. [릴리스 PR 본문과 담당자·라벨](../../../docs/collaboration/RELEASE_PR_GUIDE.md)에 따라 승격 PR과 이번 배포에 포함된 실제 이슈·원본 PR을 연결한다. 사용자에게 기능별 변경과 배포 영향, 확인한 검증 결과를 보여주고 PR 생성 여부를 확인한다.
+6. 승인되면 담당자와 라벨을 포함해 `main → deploy` PR을 만들고 반영된 값과 링크를 확인한다.
 
 ## 주의 사항
 
