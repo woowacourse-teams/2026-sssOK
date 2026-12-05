@@ -32,7 +32,8 @@ spring:
       pool:
         size: 2
 
-  # 종료 시간 상한은 이 값 + shutdown.task-drain-timeout 이다. docker stop_grace_period 는 이보다 길어야 한다.
+  # 종료 시간 상한은 이 값 + shutdown.task-drain-timeout + ZIP 압축 중단 대기(3s, DownloadCompressionShutdown) 이다.
+  # docker stop_grace_period 는 이보다 길어야 한다.
   lifecycle:
     timeout-per-shutdown-phase: 20s
 
@@ -334,6 +335,7 @@ gallery:
     job:
       enabled: ${GALLERY_ORGANIZATION_JOB_ENABLED:false}
       max-photos: ${GALLERY_ORGANIZATION_MAX_PHOTOS:200}
+      pixel-admission-enabled: ${GALLERY_ORGANIZATION_PIXEL_ADMISSION_ENABLED:false}
       internal-token: ${GALLERY_BACKEND_TOKEN:}
       # 결과 본문 보관(분석 완료부터)과 검토 기한(분석 완료부터)은 서로 독립이다.
       retention: 3d
