@@ -262,6 +262,16 @@ sudo systemctl enable --now sssok-ops-agent-deploy.timer sssok-ops-agent-daily.t
 돌아왔으며 임시 작업 폴더는 지워졌다. 로컬 로그인으로 돌려 확인했으므로 서버의 `CLAUDE_CODE_OAUTH_TOKEN` 인증과
 실제 운영 Prometheus·Loki·GitHub 호출은 설치 때 dry-run으로 확인한다.
 
+서버 시험(2026-12-05, 중앙 서버 ec2-user, CD 폴더와 분리한 브랜치 clone, Claude Code 2.1.337):
+
+| 시험 | 결과 |
+| --- | --- |
+| 어제 하루 실제 판정(`--trigger daily --dry-run`) | 유지. 업로드 0건이라 업로드 규칙 3개는 값 없음, SSE 2개 미확정. Claude 미호출 |
+| 강제 이상(`media_sweep_staleness` 상한 0초) 조사 | 구독 토큰 인증 성공, 도구 9회·회차 11·토큰 약 8만(캐시 읽기 5.3만). 경과 시간이 11~20초로 정상임을 실데이터로 확인해 규칙 설정 오탐으로 결론(확신도 high). 이슈·디스코드 미리보기 생성 |
+| 메모리(3초 간격) | 사용 가능 375MB → 최저 178MB, 스왑 사용 0 |
+
+GitHub 토큰(조직 승인 대기)이 없어 배포 이력 조회와 실제 이슈 등록은 아직 확인하지 않았다. 미리보기는 토큰 없이도 돈다.
+
 ## 모니터링 기본 주소 전환 (#468)
 
 중앙 Grafana의 기본 주소는 `https://monitor.ssssok.com/`이다.
