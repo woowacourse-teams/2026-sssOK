@@ -302,6 +302,15 @@ class PublishTest(unittest.TestCase):
             action, _ = agent_report.publish(github, self.records, verdict(), investigation(), NOW, dry_run=True)
         self.assertEqual((action, github.created, github.comments), ('dry_run', [], []))
 
+    def test_discord_keeps_issue_link_and_cuts_at_sentence(self):
+        long = investigation()
+        long.result = {**long.result, 'summary': '정리 배치는 정상으로 보입니다. ' * 200}
+        content = agent_report.discord_payload(verdict(), 'issue_created', 951, long)['content']
+        self.assertLessEqual(len(content), agent_report.DISCORD_LIMIT)
+        self.assertTrue(content.endswith('새 이슈: https://github.com/woowacourse-teams/2026-sssOK/issues/951'))
+        self.assertIn('보입니다. …', content)
+        self.assertEqual(agent_report.shorten('짧은 문장', 100), '짧은 문장')
+
     def test_discord_payload_mentions_nobody(self):
         payload = agent_report.discord_payload(verdict(), 'issue_created', 951, investigation())
         self.assertEqual(payload['allowed_mentions'], {'parse': []})

@@ -203,18 +203,38 @@ def publish(github, records: Records, verdict: Verdict, investigation, now: date
     return 'issue_created', github.create_issue(title[:200], issue_body(verdict, investigation))
 
 
+DISCORD_LIMIT = 2000
+
+
+def shorten(text: str, limit: int) -> str:
+    """limit 안에서 문장(또는 줄) 경계로 자르고 생략 표시를 붙인다."""
+    if len(text) <= limit:
+        return text
+    cut = text[:limit - 2]
+    end = max(cut.rfind('다. '), cut.rfind('. '), cut.rfind('\n'))
+    if end >= limit // 2:
+        cut = cut[:end + 1]
+    return cut.rstrip() + ' …'
+
+
 def discord_payload(verdict: Verdict, action: str, issue: int | None, investigation) -> dict:
     link = f'https://github.com/{REPOSITORY}/issues/{issue}' if issue else None
-    lines = [f'**[운영 이상 조사] {DECISIONS[verdict.decision]}** · {verdict.trigger} · '
-             f'{_kst(verdict.start)} ~ {_kst(verdict.end)} KST', '```', summary(verdict)[:1500], '```']
+    head = f'**[운영 이상 조사] {DECISIONS[verdict.decision]}** · {verdict.trigger} · ' \
+           f'{_kst(verdict.start)} ~ {_kst(verdict.end)} KST'
+    block = '```\n' + shorten(summary(verdict), 1200) + '\n```'
     if investigation is not None and investigation.status == 'completed':
-        lines.append(investigation.result['summary'][:500])
+        detail = investigation.result['summary']
     elif investigation is not None:
-        lines.append(f'조사 중단: {investigation.reason}')
-    lines.append({'issue_created': f'새 이슈: {link}', 'commented': f'기존 이슈에 덧붙임: {link}',
-                  'limit_reached': f'오늘 이슈 생성 상한({DAILY_ISSUE_LIMIT}건)에 도달해 디스코드로만 알립니다.',
-                  'verdict_only': '조건을 충족한 규칙이 없어 조사하지 않았습니다.'}.get(action, ''))
-    return {'content': '\n'.join(line for line in lines if line)[:1900], 'allowed_mentions': {'parse': []}}
+        detail = f'조사 중단: {investigation.reason}'
+    else:
+        detail = ''
+    tail = {'issue_created': f'새 이슈: {link}', 'commented': f'기존 이슈에 덧붙임: {link}',
+            'limit_reached': f'오늘 이슈 생성 상한({DAILY_ISSUE_LIMIT}건)에 도달해 디스코드로만 알립니다.',
+            'verdict_only': '조건을 충족한 규칙이 없어 조사하지 않았습니다.'}.get(action, '')
+    # 이슈 링크(tail)는 자르지 않는다. 남는 길이 안에서 조사 요약만 문장 단위로 줄인다.
+    room = DISCORD_LIMIT - 100 - len(head) - len(block) - len(tail)
+    lines = [head, block, shorten(detail, max(room, 0)) if detail else '', tail]
+    return {'content': '\n'.join(line for line in lines if line), 'allowed_mentions': {'parse': []}}
 
 
 def now_utc() -> datetime:
