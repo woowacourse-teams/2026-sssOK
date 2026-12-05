@@ -1,0 +1,12 @@
+[Unit]
+Description=sssOK 전날 운영 이상 판정 예약
+
+[Timer]
+# 정기 보고(09:00) 뒤에 실행한다.
+OnCalendar=*-*-* 09:10:00 Asia/Seoul
+Persistent=true
+AccuracySec=1min
+Unit=sssok-ops-agent-daily.service
+
+[Install]
+WantedBy=timers.target
