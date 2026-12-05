@@ -377,5 +377,28 @@ class RespondTest(unittest.TestCase):
         self.assertIn('조건을 충족한 규칙이 없어 조사하지 않았습니다', out.getvalue())
 
 
+    def test_dry_run_investigates_without_github_token(self):
+        env = Path(tempfile.mkdtemp()) / '.env'
+        env.write_text('CLAUDE_CODE_OAUTH_TOKEN=sk-ant-oat01-x\n')
+        args = NS(agent_db=':memory:', env_file=env, dry_run=True, prometheus='http://prom', prometheus_token_file=None,
+                  claude='/bin/claude')
+        done = agent.Investigation('completed', RESULT)
+        out = io.StringIO()
+        with patch.object(agent, 'investigate', return_value=done) as run, redirect_stdout(out):
+            self.assertEqual(cli.respond(args, verdict(), NOW), 1)
+        run.assert_called_once()
+        self.assertIn('GitHub 토큰 없음', out.getvalue())
+        self.assertIn('(미리보기) 이슈 제목: [BE] ' + RESULT['title'], out.getvalue())
+
+    def test_real_run_requires_github_token(self):
+        env = Path(tempfile.mkdtemp()) / '.env'
+        env.write_text('CLAUDE_CODE_OAUTH_TOKEN=sk-ant-oat01-x\n')
+        args = NS(agent_db=':memory:', env_file=env, dry_run=False, prometheus='http://prom', prometheus_token_file=None,
+                  claude='/bin/claude')
+        with patch.object(agent, 'investigate') as run, redirect_stdout(io.StringIO()):
+            with self.assertRaises(RuntimeError):
+                cli.respond(args, verdict(), NOW)
+        run.assert_not_called()
+
 if __name__ == '__main__':
     unittest.main()

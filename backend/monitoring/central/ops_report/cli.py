@@ -238,7 +238,14 @@ def respond(args, verdict, now: datetime) -> int:
     try:
         if abnormal:
             from . import agent
-            github_token = report.read_key(args.env_file, report.GITHUB_KEY, r'(github_pat_|ghp_)[A-Za-z0-9_]+')
+            try:
+                github_token = report.read_key(args.env_file, report.GITHUB_KEY, r'(github_pat_|ghp_)[A-Za-z0-9_]+')
+            except (OSError, RuntimeError):
+                # 미리보기는 이슈를 조회·등록하지 않으므로 토큰 없이도 조사까지 확인할 수 있게 한다.
+                if not args.dry_run:
+                    raise
+                github_token = None
+                log('GitHub 토큰 없음: 미리보기라 배포 이력 조회만 빼고 진행')
             investigation = agent.investigate(verdict, args.env_file, Path(args.agent_db).parent, args.prometheus,
                                               args.prometheus_token_file, claude=args.claude, log=log)
             log(f'조사 {investigation.status} · 회차 {investigation.turns} · 토큰 {investigation.tokens}'
