@@ -1,0 +1,128 @@
+{
+  "rules": [
+    {
+      "name": "upload_rejected_ratio",
+      "stage": "업로드 접수됨",
+      "title": "업로드 파일 거절 비율",
+      "unit": "ratio",
+      "value": "sum(rate(sssok_upload_files_total{{app},result=\"rejected\"}[5m])) / sum(rate(sssok_upload_files_total{{app}}[5m]))",
+      "volume": "sum(increase(sssok_upload_files_total{{app}}[5m]))",
+      "min_volume": 20,
+      "threshold": null,
+      "ceiling": 0.05,
+      "minutes": 5
+    },
+    {
+      "name": "upload_registration_mean",
+      "stage": "업로드 접수됨",
+      "title": "업로드 등록 평균 시간",
+      "unit": "seconds",
+      "value": "sum(rate(sssok_upload_registration_duration_seconds_sum{{app}}[5m])) / sum(rate(sssok_upload_registration_duration_seconds_count{{app}}[5m]))",
+      "volume": "sum(increase(sssok_upload_registration_duration_seconds_count{{app}}[5m]))",
+      "min_volume": 20,
+      "threshold": null,
+      "ceiling": 1.0,
+      "minutes": 5
+    },
+    {
+      "name": "thumbnail_ready_p95",
+      "stage": "썸네일이 보임",
+      "title": "썸네일 준비 p95",
+      "unit": "seconds",
+      "value": "histogram_quantile(0.95, sum by (le) (rate(sssok_thumbnail_ready_latency_seconds_bucket{{app}}[5m])))",
+      "volume": "sum(increase(sssok_thumbnail_ready_latency_seconds_count{{app}}[5m]))",
+      "min_volume": 5,
+      "threshold": null,
+      "ceiling": 600,
+      "minutes": 10
+    },
+    {
+      "name": "thumbnail_wait_oldest",
+      "stage": "썸네일이 보임",
+      "title": "가장 오래 기다린 썸네일 작업",
+      "unit": "seconds",
+      "value": "max(sssok_thumbnail_wait_oldest_seconds{{app}})",
+      "threshold": null,
+      "ceiling": 600,
+      "minutes": 10
+    },
+    {
+      "name": "thumbnail_failed",
+      "stage": "썸네일이 보임",
+      "title": "썸네일 실패 수(5분)",
+      "unit": "count",
+      "value": "sum(increase(sssok_thumbnail_failed_total{{app}}[5m]))",
+      "threshold": null,
+      "ceiling": 5,
+      "minutes": 5
+    },
+    {
+      "name": "sse_send_failure_ratio",
+      "stage": "다른 참여자 화면에 반영됨",
+      "title": "SSE 이벤트 전송 실패 비율",
+      "unit": "ratio",
+      "value": "sum(rate(sssok_sse_send_total{{app},kind=\"event\",outcome=\"failure\"}[5m])) / sum(rate(sssok_sse_send_total{{app},kind=\"event\"}[5m]))",
+      "volume": "sum(increase(sssok_sse_send_total{{app},kind=\"event\"}[5m]))",
+      "min_volume": 20,
+      "threshold": null,
+      "ceiling": null,
+      "minutes": 10
+    },
+    {
+      "name": "sse_delivery_mean",
+      "stage": "다른 참여자 화면에 반영됨",
+      "title": "SSE 전달 평균 시간",
+      "unit": "seconds",
+      "value": "sum(rate(sssok_sse_delivery_seconds_sum{{app}}[5m])) / sum(rate(sssok_sse_delivery_seconds_count{{app}}[5m]))",
+      "volume": "sum(increase(sssok_sse_delivery_seconds_count{{app}}[5m]))",
+      "min_volume": 20,
+      "threshold": null,
+      "ceiling": null,
+      "minutes": 10
+    },
+    {
+      "name": "download_rejected",
+      "stage": "다운로드 받음",
+      "title": "다운로드 거절 수(5분)",
+      "unit": "count",
+      "value": "sum(increase(sssok_download_rejected_total{{app}}[5m]))",
+      "threshold": null,
+      "ceiling": 2,
+      "minutes": 5
+    },
+    {
+      "name": "download_waiting_p95",
+      "stage": "다운로드 받음",
+      "title": "다운로드 대기 p95",
+      "unit": "seconds",
+      "value": "histogram_quantile(0.95, sum by (le) (rate(sssok_download_waiting_seconds_bucket{{app}}[5m])))",
+      "volume": "sum(increase(sssok_download_waiting_seconds_count{{app}}[5m]))",
+      "min_volume": 1,
+      "threshold": null,
+      "ceiling": 10,
+      "minutes": 5
+    },
+    {
+      "name": "download_failure_ratio",
+      "stage": "다운로드 받음",
+      "title": "다운로드 처리 실패 비율",
+      "unit": "ratio",
+      "value": "sum(rate(sssok_download_processing_seconds_count{{app},result=\"failure\"}[5m])) / sum(rate(sssok_download_processing_seconds_count{{app}}[5m]))",
+      "volume": "sum(increase(sssok_download_processing_seconds_count{{app}}[5m]))",
+      "min_volume": 4,
+      "threshold": null,
+      "ceiling": 0.5,
+      "minutes": 5
+    },
+    {
+      "name": "media_sweep_staleness",
+      "stage": "정리 작업이 살아 있음",
+      "title": "마지막 정리 배치 이후 경과 시간",
+      "unit": "seconds",
+      "value": "time() - max(sssok_media_sweep_last_success_seconds{{app}})",
+      "threshold": null,
+      "ceiling": 120,
+      "minutes": 5
+    }
+  ]
+}
