@@ -1,0 +1,11 @@
+[Unit]
+Description=sssOK 배포 후 감시 예약 (5분마다)
+
+[Timer]
+OnBootSec=5min
+OnUnitInactiveSec=5min
+AccuracySec=30s
+Unit=sssok-ops-agent-deploy.service
+
+[Install]
+WantedBy=timers.target

@@ -16,7 +16,7 @@ class ReportFilesTest(unittest.TestCase):
     def test_every_report_file_is_deployed(self):
         root = Path(__file__).resolve().parent
         files = {str(path.relative_to(root)) for path in (root / 'ops_report').iterdir()
-                 if path.suffix in ('.py', '.service', '.timer')}
+                 if path.suffix in ('.py', '.json', '.service', '.timer')}
         self.assertEqual(files, set(REPORT_FILES))
         self.assertTrue(set(REPORT_FILES) <= set(FILES))
 

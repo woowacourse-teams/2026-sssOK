@@ -6,6 +6,7 @@ import static org.mockito.ArgumentMatchers.any;
 import static org.mockito.ArgumentMatchers.anyString;
 import static org.mockito.BDDMockito.given;
 
+import com.sssok.application.media.MediaCreatedEvent;
 import com.sssok.application.media.MediaDetail;
 import com.sssok.application.room.CreateRoomService;
 import com.sssok.domain.file.FileSize;
@@ -17,6 +18,7 @@ import com.sssok.renewal.outgoing.storage.FileStorage;
 import com.sssok.support.PostgresContainerSupport;
 import com.sssok.support.PostgresIntegrationTest;
 import com.zaxxer.hikari.HikariDataSource;
+import io.micrometer.core.instrument.MeterRegistry;
 import java.time.Duration;
 import java.time.Instant;
 import java.util.ArrayList;
@@ -26,10 +28,13 @@ import java.util.Optional;
 import java.util.concurrent.Callable;
 import java.util.concurrent.ConcurrentLinkedQueue;
 import java.util.concurrent.CountDownLatch;
+import java.util.concurrent.BrokenBarrierException;
+import java.util.concurrent.CyclicBarrier;
 import java.util.concurrent.ExecutorService;
 import java.util.concurrent.Executors;
 import java.util.concurrent.Future;
 import java.util.concurrent.TimeUnit;
+import java.util.concurrent.TimeoutException;
 import java.util.stream.IntStream;
 import org.junit.jupiter.api.BeforeEach;
 import org.junit.jupiter.api.Test;
@@ -78,6 +83,8 @@ class CompleteUploadPostgresTest extends PostgresContainerSupport {
     UploadEvents events;
     @Autowired
     HikariDataSource dataSource;
+    @Autowired
+    MeterRegistry meterRegistry;
 
     @TestConfiguration
     static class EventConfig {
@@ -89,9 +96,28 @@ class CompleteUploadPostgresTest extends PostgresContainerSupport {
 
     static class UploadEvents {
         final ConcurrentLinkedQueue<MediaUploadedEvent> received = new ConcurrentLinkedQueue<>();
+        // 켜 두면 등록 트랜잭션들이 커넥션을 쥔 채 여기서 서로를 기다렸다가 함께 커밋한다.
+        volatile CyclicBarrier beforeCommit;
+
         @EventListener
         public void record(MediaUploadedEvent event) {
             received.add(event);
+        }
+
+        // 맞추기만 하는 장치라 기다리다 실패해도 등록은 그대로 진행한다. 판정은 기록 수와 타임아웃 수로 한다.
+        @EventListener
+        public void holdUntilOthersRegister(MediaCreatedEvent event) {
+            CyclicBarrier barrier = beforeCommit;
+            if (barrier == null) {
+                return;
+            }
+            try {
+                barrier.await(5, TimeUnit.SECONDS);
+            } catch (InterruptedException e) {
+                Thread.currentThread().interrupt();
+            } catch (BrokenBarrierException | TimeoutException ignored) {
+                // 다른 등록이 커넥션을 못 얻어 늦으면 여기서 풀린다.
+            }
         }
     }
 
@@ -99,9 +125,9 @@ class CompleteUploadPostgresTest extends PostgresContainerSupport {
 
     @BeforeEach
     void setUp() {
-        // 등록 2개와 AFTER_COMMIT SSE 저장의 REQUIRES_NEW 연결 2개를 확보한다.
         // 공통 테스트 기본 풀(2)의 고갈과 파일 행 잠금 검증을 분리한다.
         dataSource.setMaximumPoolSize(4);
+        events.beforeCommit = null;
         given(storage.findUploaded(any())).willReturn(Optional.of(new FileStorage.UploadedObject(1024, "image/jpeg")));
         given(storage.presignGet(any(), anyString(), anyString(), any(Duration.class)))
             .willReturn("https://storage.example.com/read");
@@ -122,6 +148,43 @@ class CompleteUploadPostgresTest extends PostgresContainerSupport {
         Reserved reserved = reserve(3);
         raceRegistrations(reserved, reserved.ids().subList(0, 2), reserved.ids().subList(1, 3));
         assertSideEffects(reserved, 3, 2);
+    }
+
+    // #924: 커밋 뒤 SSE 기록을 새 커넥션으로 하던 때는, 풀을 다 쥔 등록들이 커밋 직후 두 번째 커넥션을
+    // 서로 기다리다 타임아웃으로 media.created 가 빠졌다. 풀 크기만큼 등록이 동시에 커밋하게 맞춘다.
+    @Test
+    void 풀_크기보다_많은_동시_등록이_같은_방에_몰려도_모든_media_created_가_기록된다() throws Exception {
+        int poolSize = 2;
+        int requests = poolSize * 3;
+        long originalTimeout = dataSource.getConnectionTimeout();
+        dataSource.setMaximumPoolSize(poolSize);
+        dataSource.setConnectionTimeout(2_000);
+        long timeoutsBefore = connectionTimeouts();
+        events.beforeCommit = new CyclicBarrier(poolSize);
+        Reserved reserved = reserve(requests);
+
+        try (ExecutorService callers = Executors.newFixedThreadPool(requests)) {
+            CountDownLatch start = new CountDownLatch(1);
+            List<Future<CompleteUploadResult>> results = reserved.ids().stream()
+                .map(id -> callers.submit(registerWhenStarted(start,
+                    new CompleteUploadCommand(reserved.room(), owner, List.of(id)))))
+                .toList();
+            start.countDown();
+            for (Future<CompleteUploadResult> result : results) {
+                assertThat(result.get(30, TimeUnit.SECONDS).failed()).isEmpty();
+            }
+        } finally {
+            dataSource.setConnectionTimeout(originalTimeout);
+        }
+
+        assertThat(count("room_events where room_id = ? and event_type = 'media.created'", reserved.room()))
+            .isEqualTo(requests);
+        assertThat(connectionTimeouts()).isEqualTo(timeoutsBefore);
+    }
+
+    private long connectionTimeouts() {
+        return meterRegistry.find("hikaricp.connections.timeout").counters().stream()
+            .mapToLong(counter -> (long) counter.count()).sum();
     }
 
     private void raceRegistrations(Reserved reserved, List<Long> firstIds, List<Long> secondIds) throws Exception {
