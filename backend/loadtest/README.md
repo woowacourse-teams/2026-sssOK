@@ -650,13 +650,14 @@ dev 는 중앙 Grafana `sssOK Upload Stages` 아래쪽 SSE·Hikari 패널에서 
 | 지표 | 뜻 |
 | --- | --- |
 | `sssok_sse_publish_lock_wait_seconds` | 방 모니터에 들어가기까지 기다린 시간 (`event_type` 별) |
-| `sssok_sse_publish_lock_hold_seconds` | 모니터를 쥐고 있던 시간 = `room_events` 저장 + 전원 send |
-| `sssok_sse_publish_save_seconds` | 보유 시간 중 `room_events` INSERT 몫 |
-| `sssok_sse_delivery_seconds` | publish 호출부터 연결 하나에 send 가 끝날 때까지 (실패한 send 제외) |
+| `sssok_sse_publish_lock_hold_seconds` | 모니터를 쥐고 있던 시간 = `room_events` 저장 + 전원 send. `media.created`·`media.deleted` 는 등록·삭제 트랜잭션 안의 저장 때와 커밋 뒤 send 때 두 번 잡는다(#924) |
+| `sssok_sse_publish_save_seconds` | `room_events` INSERT 시간 |
+| `sssok_sse_publish_total` | 발행 한 건의 결과(`event_type`, `outcome`=success·error). 커밋 뒤 전송 실패처럼 응답에 드러나지 않는 실패가 error 로 쌓인다 |
+| `sssok_sse_delivery_seconds` | publish 호출부터 연결 하나에 send 가 끝날 때까지 (실패한 send 제외). `media.created`·`media.deleted` 는 커밋 시점부터 재므로 같은 요청의 앞선 이벤트 send 와 순서 대기가 함께 들어간다(#924) |
 | `sssok_sse_send_total` / `sssok_sse_send_duration_seconds` | send 건수(`kind`=event·replay·heartbeat, `outcome`) / 한 번에 걸린 시간 |
 | `sssok_sse_heartbeat_round_seconds` | heartbeat 한 바퀴(전 방·전 연결) 시간 |
 | `sssok_sse_connections` | 지금 들고 있는 구독 연결 수 |
-| `sssok_upload_registration_duration_seconds{stage="created_publish"}` | 완료 등록 중 `media.created` 발행 단계 |
+| `sssok_upload_registration_duration_seconds{stage="created_publish"}` | 완료 등록 트랜잭션 안에서 그 요청의 `media.created` 를 한 번에 `room_events` 에 기록하는 단계. 요청마다 한 번 잰다(장 수는 `sssok_sse_publish_total` 로 센다). 실패하면 등록도 롤백된다 |
 | `hikaricp_connections_pending` / `hikaricp_connections_acquire_seconds` | 커넥션을 기다리는 스레드 수 / 획득까지 걸린 시간 |
 
 jstack BLOCKED 스레드 수는 지표가 아니라 측정 중에 dev 서버에서 직접 뜬다. 앱 이미지가 JRE 라 `jcmd`·`jstack` 이 없으므로

@@ -164,7 +164,7 @@ describe("RoomEntryPage", () => {
       renderAt(MOCK_ROOM_CODES.active);
 
       await screen.findByRole("heading", { name: "어떤 이름으로 들어갈까요?" });
-      const preview = screen.getByTestId("room-entry-preview");
+      const preview = await screen.findByTestId("room-entry-preview");
 
       expect(within(preview).getByText("제주 여행")).toBeInTheDocument();
       expect(within(preview).getByText("사진을 불러오는 중이에요.")).toBeInTheDocument();
@@ -174,7 +174,7 @@ describe("RoomEntryPage", () => {
       renderAt(MOCK_ROOM_CODES.active);
 
       await screen.findByRole("heading", { name: "어떤 이름으로 들어갈까요?" });
-      const preview = screen.getByTestId("room-entry-preview");
+      const preview = await screen.findByTestId("room-entry-preview");
 
       expect(preview).toHaveAttribute("inert");
       expect(preview).toHaveAttribute("aria-hidden", "true");
@@ -186,7 +186,7 @@ describe("RoomEntryPage", () => {
       renderAt(MOCK_ROOM_CODES.second);
 
       await screen.findByRole("heading", { name: "어떤 이름으로 들어갈까요?" });
-      const preview = screen.getByTestId("room-entry-preview");
+      const preview = await screen.findByTestId("room-entry-preview");
 
       expect(within(preview).queryByText("사진을 불러오는 중이에요.")).not.toBeInTheDocument();
     });
