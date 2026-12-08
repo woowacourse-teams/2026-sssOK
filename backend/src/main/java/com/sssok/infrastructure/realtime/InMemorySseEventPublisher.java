@@ -14,17 +14,23 @@ import java.time.Instant;
 import java.util.ArrayList;
 import java.util.List;
 import java.util.Map;
+import java.util.TreeMap;
+import java.util.TreeSet;
 import java.util.concurrent.ConcurrentHashMap;
 import java.util.concurrent.CopyOnWriteArrayList;
 import org.springframework.context.event.ContextClosedEvent;
 import org.springframework.context.event.EventListener;
 import org.springframework.scheduling.annotation.Scheduled;
+import lombok.extern.slf4j.Slf4j;
 import org.springframework.stereotype.Component;
+import org.springframework.transaction.support.TransactionSynchronization;
+import org.springframework.transaction.support.TransactionSynchronizationManager;
 import org.springframework.web.servlet.mvc.method.annotation.SseEmitter;
 
 // EventPublisherPort의 인메모리 SSE 구현체.
 // 구독 중인 SseEmitter를 이 JVM의 힙 메모리(Map)에만 들고 있으므로 단일 인스턴스 전제다
 // (스케일 아웃 시 Redis Pub/Sub 등으로 교체 필요 — 스케줄 배치들과 같은 전제).
+@Slf4j
 @Component
 public class InMemorySseEventPublisher implements EventPublisherPort, EventSubscriberPort {
 
@@ -37,6 +43,8 @@ public class InMemorySseEventPublisher implements EventPublisherPort, EventSubsc
     private final Map<SseEmitter, Long> membershipIdByEmitter = new ConcurrentHashMap<>();
     // 회원 전용 이벤트를 그 회원의 연결에만 보내기 위해 연결마다 회원 ID 를 기억한다.
     private final Map<SseEmitter, Long> memberIdByEmitter = new ConcurrentHashMap<>();
+    // 방마다 아직 보내지 못한 이벤트의 순서 정보. 방 락(emitters) 안에서만 쓴다.
+    private final Map<Long, RoomEventOrder> ordersByRoom = new ConcurrentHashMap<>();
 
     public InMemorySseEventPublisher(RoomEventJpaRepository roomEventJpaRepository, ObjectMapper objectMapper,
                                      RoomMemberRepository roomMemberRepository, SsePublishMetrics metrics) {
@@ -53,21 +61,145 @@ public class InMemorySseEventPublisher implements EventPublisherPort, EventSubsc
     // "구독 시점 이후에 생긴 이벤트"는 항상 live broadcast로만, "구독 이전 이벤트"는 항상 replay로만 오게 한다.
     @Override
     public void publish(Long roomId, String eventType, Object payload, Long recipientMemberId) {
-        String json = serialize(payload);
+        boolean published = false;
+        try {
+            String json = serialize(payload);
+            List<SseEmitter> emitters = getOrCreateEmitters(roomId);
+            long requested = System.nanoTime();
+            synchronized (emitters) {
+                long entered = System.nanoTime();
+                metrics.recordLockWait(eventType, entered - requested);
+                try {
+                    RoomEventJpaEntity saved = roomEventJpaRepository.save(
+                        new RoomEventJpaEntity(roomId, eventType, json, Instant.now(), recipientMemberId));
+                    metrics.recordSave(System.nanoTime() - entered);
+                    RoomEventOrder order = orderOf(roomId);
+                    order.ready.put(saved.getId(),
+                        new ReadyEvent(saved.getId(), eventType, json, recipientMemberId, requested));
+                    sendInOrder(emitters, roomId, order);
+                } finally {
+                    metrics.recordLockHold(eventType, System.nanoTime() - entered);
+                }
+            }
+            published = true;
+        } finally {
+            metrics.recordPublish(eventType, published);
+        }
+    }
+
+    // 기록은 호출한 트랜잭션의 커넥션으로 하고, 커밋 뒤에는 메모리에서 보내기만 한다(#924).
+    // AFTER_COMMIT 리스너에서 REQUIRES_NEW 로 기록하면 원래 커넥션을 반납하기 전에 하나를 더 잡아,
+    // 동시 요청이 풀 크기 가까이 몰리면 서로 두 번째 커넥션을 기다리다 타임아웃으로 이벤트가 빠졌다.
+    // 기록 실패는 호출한 트랜잭션을 롤백시킨다. 커밋된 변경에는 언제나 room_events 기록이 함께 있다.
+    //
+    // ID 는 기록할 때 정해지지만 커밋 순서는 트랜잭션마다 다르다. 커밋된 순서대로 보내면 구독자가 큰 ID 를
+    // 먼저 받고 끊긴 사이 작은 ID 가 나가, 재연결 replay(Last-Event-ID 이후)로도 받지 못한다. 그래서 기록과
+    // 동시에 "끝나지 않은 ID" 로 걸어 두고, 그보다 큰 이벤트는 그 트랜잭션이 끝날 때까지 붙잡아 ID 순서로 보낸다.
+    //
+    // 한 요청이 여러 건을 내면 락을 한 번만 잡고 모두 기록한다. 건마다 락을 다시 기다리면 첫 건을 걸어 둔 채
+    // 오래 머물러, 그동안 같은 방의 다른 이벤트가 모두 붙잡힌다.
+    @Override
+    public void publishAllOnCommit(Long roomId, String eventType, List<?> payloads) {
+        if (!TransactionSynchronizationManager.isActualTransactionActive()
+            || !TransactionSynchronizationManager.isSynchronizationActive()) {
+            throw new IllegalStateException("publishOnCommit 은 트랜잭션 안에서만 부를 수 있다: " + eventType);
+        }
+        if (payloads.isEmpty()) {
+            return;
+        }
+        List<String> jsons = payloads.stream().map(this::serialize).toList();
         List<SseEmitter> emitters = getOrCreateEmitters(roomId);
+        List<Long> eventIds = new ArrayList<>(jsons.size());
         long requested = System.nanoTime();
+        // 기록과 걸어 두기를 한 번에 해야 그 사이 다른 발행이 더 큰 ID 를 먼저 내보내지 않는다.
+        // 이 트랜잭션이 이미 쥔 커넥션으로 INSERT 하므로 락 안에서 커넥션을 새로 기다리지 않는다.
         synchronized (emitters) {
             long entered = System.nanoTime();
             metrics.recordLockWait(eventType, entered - requested);
             try {
-                RoomEventJpaEntity saved = roomEventJpaRepository.save(
-                    new RoomEventJpaEntity(roomId, eventType, json, Instant.now(), recipientMemberId));
+                Instant now = Instant.now();
+                for (String json : jsons) {
+                    eventIds.add(roomEventJpaRepository.save(
+                        new RoomEventJpaEntity(roomId, eventType, json, now, null)).getId());
+                }
                 metrics.recordSave(System.nanoTime() - entered);
-                broadcast(emitters, roomId, saved.getId(), eventType, json, recipientMemberId, requested);
+                orderOf(roomId).pending.addAll(eventIds);
             } finally {
                 metrics.recordLockHold(eventType, System.nanoTime() - entered);
             }
         }
+        TransactionSynchronizationManager.registerSynchronization(new TransactionSynchronization() {
+            @Override
+            public void afterCompletion(int status) {
+                long completed = System.nanoTime();
+                List<ReadyEvent> events = new ArrayList<>(eventIds.size());
+                for (int i = 0; i < eventIds.size(); i++) {
+                    events.add(new ReadyEvent(eventIds.get(i), eventType, jsons.get(i), null, completed));
+                }
+                finish(roomId, eventType, events, status == STATUS_COMMITTED);
+            }
+        });
+    }
+
+    // 커밋은 이미 끝났으므로 여기서 던지면 안 된다. 실패는 지표와 로그로만 남기고, 구독자는 재연결 때 replay 로 받는다.
+    // 롤백이면 걸어 둔 ID 만 풀어 붙잡혀 있던 다음 이벤트들을 내보낸다.
+    private void finish(Long roomId, String eventType, List<ReadyEvent> events, boolean committed) {
+        boolean published = false;
+        try {
+            List<SseEmitter> emitters = getOrCreateEmitters(roomId);
+            long requested = System.nanoTime();
+            synchronized (emitters) {
+                long entered = System.nanoTime();
+                metrics.recordLockWait(eventType, entered - requested);
+                try {
+                    RoomEventOrder order = orderOf(roomId);
+                    for (ReadyEvent event : events) {
+                        order.pending.remove(event.id());
+                        if (committed) {
+                            order.ready.put(event.id(), event);
+                        }
+                    }
+                    sendInOrder(emitters, roomId, order);
+                } finally {
+                    metrics.recordLockHold(eventType, System.nanoTime() - entered);
+                }
+            }
+            published = true;
+        } catch (RuntimeException e) {
+            log.warn("커밋된 SSE 이벤트를 보내지 못했습니다. roomId={}, eventIds={}, eventType={}",
+                roomId, events.stream().map(ReadyEvent::id).toList(), eventType, e);
+        } finally {
+            if (committed) {
+                for (int i = 0; i < events.size(); i++) {
+                    metrics.recordPublish(eventType, published);
+                }
+            }
+        }
+    }
+
+    // 끝나지 않은 가장 작은 ID 보다 앞선 이벤트만 ID 순서로 보낸다. 방 락 안에서만 부른다.
+    private void sendInOrder(List<SseEmitter> emitters, Long roomId, RoomEventOrder order) {
+        while (!order.ready.isEmpty()
+            && (order.pending.isEmpty() || order.ready.firstKey() < order.pending.first())) {
+            ReadyEvent event = order.ready.pollFirstEntry().getValue();
+            broadcast(emitters, roomId, event.id(), event.eventType(), event.json(), event.recipientMemberId(),
+                event.requested());
+        }
+    }
+
+    private RoomEventOrder orderOf(Long roomId) {
+        return ordersByRoom.computeIfAbsent(roomId, id -> new RoomEventOrder());
+    }
+
+    // 방 락 안에서만 읽고 쓴다.
+    private static final class RoomEventOrder {
+        // 기록했지만 트랜잭션이 아직 끝나지 않은 ID
+        private final TreeSet<Long> pending = new TreeSet<>();
+        // 보낼 수 있지만 더 작은 pending 을 기다리는 이벤트
+        private final TreeMap<Long, ReadyEvent> ready = new TreeMap<>();
+    }
+
+    private record ReadyEvent(Long id, String eventType, String json, Long recipientMemberId, long requested) {
     }
 
     // 컨트롤러가 구독을 등록할 때 호출한다. lastEventId가 있으면 놓친 이벤트부터 먼저 재전송한다.
@@ -144,7 +276,12 @@ public class InMemorySseEventPublisher implements EventPublisherPort, EventSubsc
 
     private void replayMissedEvents(Long roomId, Long lastEventId, Long memberId, SseEmitter emitter) {
         List<RoomEventJpaEntity> missed = roomEventJpaRepository.findVisibleAfter(roomId, lastEventId, memberId);
+        RoomEventOrder order = orderOf(roomId);
         for (RoomEventJpaEntity event : missed) {
+            // 아직 보내지 않은 이벤트는 이 연결이 등록된 뒤 실시간으로 순서대로 받는다.
+            if (!order.pending.isEmpty() && event.getId() >= order.pending.first()) {
+                break;
+            }
             sendTo(emitter, roomId, event.getId(), event.getEventType(), event.getPayload(), SendKind.REPLAY);
         }
     }
