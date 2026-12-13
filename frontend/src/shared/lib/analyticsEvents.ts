@@ -22,7 +22,12 @@ export interface AnalyticsEvents {
   "Room Join Failed": { room_code: string; reason: string };
 
   /** 프론트 파일 검증을 통과한 파일의 업로드 처리를 시작했을 때. 재시도도 포함한다. */
-  "Photo Upload Started": { photo_count: number; total_bytes: number };
+  "Photo Upload Started": {
+    photo_count: number;
+    total_bytes: number;
+    /** 기기에 맡겨 둔 원본으로 끝내지 못한 판을 이어 올렸다 (#947). */
+    resumed?: true;
+  };
   "Photo Uploaded": {
     photo_count: number;
     failed_count: number;

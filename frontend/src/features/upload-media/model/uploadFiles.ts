@@ -59,18 +59,28 @@ export const uploadFiles = async ({
       mediaId: one.mediaId,
       fileName: one.fileName,
       size: file.size,
+      file,
     })),
   );
 
   const previews = createUploadPreviews(signal);
   const deliveries: Promise<void>[] = [];
+  const fileByMediaId = new Map(targets.map((target) => [target.issued.mediaId, target.file]));
   const batcher = createRegisterBatcher({
     register: async (mediaIds) => {
       const response = await registerMedia(roomId, { mediaIds }, token);
-      const alreadyCompleted = response.failed.filter(
-        ({ code }) => code === "UPLOAD_ALREADY_COMPLETED",
-      ).length;
-      onBatchRegistered?.(response.registered.length + alreadyCompleted);
+      const inRoom = [
+        ...response.registered.map(({ mediaId }) => mediaId),
+        ...response.failed
+          .filter(({ code }) => code === "UPLOAD_ALREADY_COMPLETED")
+          .map(({ mediaId }) => mediaId),
+      ];
+      onBatchRegistered?.(
+        inRoom.flatMap((mediaId) => {
+          const file = fileByMediaId.get(mediaId);
+          return file === undefined ? [] : [file];
+        }),
+      );
       return response;
     },
     batchSize: REGISTER_BATCH_SIZE,

@@ -1,5 +1,7 @@
 import type { AnalyticsRoomContext } from "@/shared/lib";
 
+import { RESUME_WINDOW_MS } from "../config";
+
 /**
  * 끝내지 못한 업로드의 기록 (#947). 방마다 하나씩 기기에 남긴다.
  *
@@ -20,6 +22,13 @@ export interface UnfinishedUpload {
   reported: boolean;
   /** 시작할 때의 방. 결말을 늦게 남길 때 이 방으로 보낸다. */
   room: AnalyticsRoomContext | null;
+  /** 원본을 기기에 다 맡겼는지. 참이어야 사진을 다시 고르지 않고 이어 올린다. */
+  filesSaved: boolean;
+  /**
+   * 판이 마지막으로 움직인 때. 시작·등록·페이지를 닫을 때 갱신한다. 이어 올리기 시간
+   * (`RESUME_WINDOW_MS`)을 여기서부터 센다 — 화면을 벗어난 때와 거의 같다.
+   */
+  lastActiveAt: number;
 }
 
 const KEY_PREFIX = "sssok:unfinished-upload:";
@@ -67,33 +76,48 @@ const update = (
 
 export const beginUnfinishedUpload = (
   roomId: number,
-  entry: Omit<UnfinishedUpload, "registered" | "reported">,
+  entry: Omit<UnfinishedUpload, "registered" | "reported" | "lastActiveAt">,
 ): void => {
   liveRuns.add(entry.runKey);
-  write(roomId, { ...entry, registered: 0, reported: false });
+  write(roomId, { ...entry, registered: 0, reported: false, lastActiveAt: Date.now() });
 };
+
+export const markUnfinishedFilesSaved = (roomId: number, runKey: string): void =>
+  update(roomId, runKey, (entry) => ({ ...entry, filesSaved: true }));
+
+/** 판이 아직 움직이고 있다고 적는다. 페이지를 닫는 순간에도 부른다. */
+export const touchUnfinishedUpload = (roomId: number, runKey: string): void =>
+  update(roomId, runKey, (entry) => ({ ...entry, lastActiveAt: Date.now() }));
 
 export const setUnfinishedTotal = (roomId: number, runKey: string, total: number): void =>
   update(roomId, runKey, (entry) => ({ ...entry, total }));
 
 export const addUnfinishedRegistered = (roomId: number, runKey: string, count: number): void =>
-  update(roomId, runKey, (entry) => ({ ...entry, registered: entry.registered + count }));
+  update(roomId, runKey, (entry) => ({
+    ...entry,
+    registered: entry.registered + count,
+    lastActiveAt: Date.now(),
+  }));
 
 /**
  * 이 페이지에서 판이 끝났다. `keep` 이 `null` 이면 기록을 지우고, 있으면 고쳐서 남긴다.
  * 고친 뒤에도 남은 장수가 없으면 지운다 — 안내할 것이 없다.
+ *
+ * 이 판의 기록을 지웠으면 참이다. 그때는 맡겨 둔 파일도 지워야 한다.
  */
 export const endUnfinishedUpload = (
   roomId: number,
   runKey: string,
   keep: Partial<Pick<UnfinishedUpload, "total" | "registered" | "reported">> | null,
-): void => {
+): boolean => {
   liveRuns.delete(runKey);
+  let removed = false;
   update(roomId, runKey, (entry) => {
-    if (keep === null) return null;
-    const next = { ...entry, ...keep };
-    return next.registered >= next.total ? null : next;
+    const next = keep === null ? null : { ...entry, ...keep };
+    removed = next === null || next.registered >= next.total;
+    return removed ? null : next;
   });
+  return removed;
 };
 
 export const getUnfinishedUploadOf = (roomId: number, runKey: string): UnfinishedUpload | null => {
@@ -103,6 +127,16 @@ export const getUnfinishedUploadOf = (roomId: number, runKey: string): Unfinishe
 
 export const markUnfinishedReported = (roomId: number, runKey: string): void =>
   update(roomId, runKey, (entry) => ({ ...entry, reported: true }));
+
+/** 맡겨 둔 원본을 찾지 못했다. 이제부터 다시 올리기는 사진을 다시 고르게 한다. */
+export const markUnfinishedFilesLost = (roomId: number): void => {
+  const entry = read(roomId);
+  if (entry === null) return;
+  write(roomId, { ...entry, filesSaved: false });
+};
+
+/** 이어 올리기 시간이 지나 화면을 다시 그려야 할 때. 기록은 그대로지만 읽는 값이 바뀐다. */
+export const refreshUnfinishedUpload = (): void => notify();
 
 /** 사용자가 안내를 닫았거나 다시 올리기 시작했다. */
 export const clearUnfinishedUpload = (roomId: number): void => {
@@ -118,6 +152,17 @@ export const readUnfinishedUpload = (roomId: number): UnfinishedUpload | null =>
   if (entry === null || liveRuns.has(entry.runKey)) return null;
   if (entry.total - entry.registered <= 0) return null;
   return entry;
+};
+
+/** 사진을 다시 고르지 않고 이어 올릴 수 있는지. 원본을 다 맡겼고 시간이 남아 있어야 한다. */
+export const isResumable = (entry: UnfinishedUpload, now: number = Date.now()): boolean =>
+  entry.filesSaved === true && now - entry.lastActiveAt < RESUME_WINDOW_MS;
+
+/** 이 방에 맡긴 파일을 아직 둘 이유가 있는지. 이 페이지에서 도는 판이거나 이어 올릴 수 있어야 한다. */
+export const keepsUnfinishedFiles = (roomId: number, now: number = Date.now()): boolean => {
+  const entry = read(roomId);
+  if (entry === null) return false;
+  return liveRuns.has(entry.runKey) || isResumable(entry, now);
 };
 
 export const subscribeUnfinishedUpload = (listener: () => void): (() => void) => {

@@ -4,7 +4,7 @@ import { useToast } from "@/shared/ui/toast";
 import { uploadErrorNoticeOf } from "../lib/uploadErrorNotice";
 import type { MediaSelection, RejectedSelection } from "../model/selectMediaFiles";
 import { trackUploadSelectionRejected } from "../model/trackUpload";
-import { useMediaUpload } from "../model/useMediaUpload";
+import { type StartUploadOptions, useMediaUpload } from "../model/useMediaUpload";
 import { useUnfinishedUpload } from "../model/useUnfinishedUpload";
 import { useUploadLeaveGuard } from "../model/useUploadLeaveGuard";
 import { useUploadFailure } from "../model/useUploadFailure";
@@ -133,7 +133,12 @@ export const MediaUploader = ({
 
   const leaveGuard = useUploadLeaveGuard(upload.progress !== null);
   useImperativeHandle(handleRef, () => ({ confirmLeave: leaveGuard.confirmLeave }), [leaveGuard]);
-  const { unfinished, dismiss: dismissUnfinished } = useUnfinishedUpload(roomId);
+  const {
+    unfinished,
+    resumable,
+    dismiss: dismissUnfinished,
+    takeFiles,
+  } = useUnfinishedUpload(roomId);
   const pickerRef = useRef<UploadPicker>(null);
   /*
    * 진행 바·실패 모달이 떠 있거나 선택 바가 자리를 차지하면 안내는 물러난다. 다시 올리기를
@@ -149,11 +154,39 @@ export const MediaUploader = ({
    * 그래도 한 번 더 보는 건 **고르기와 재시도가 둘 다 이리로 모이기 때문**이다 —
    * 나중에 세 번째 길이 붙어도 서버까지 가서 403 을 받아오지는 않는다.
    */
-  const start = (files: File[]): void => {
+  const start = (files: File[], options?: StartUploadOptions): void => {
     if (!canUpload || files.length === 0 || upload.progress !== null) return;
 
     closeUploadToast.current?.();
-    upload.start(files);
+    void upload.start(files, options);
+  };
+
+  /**
+   * 끝내지 못한 판을 다시 올린다 (#947). 기기에 맡겨 둔 원본이 있으면 사진을 다시 고르지 않고
+   * 남은 것만 이어 올린다. 시간이 지났거나 맡기지 못했으면 사진 선택기를 연다.
+   *
+   * 어느 쪽인지는 누르기 전에 정해 둔다. 원본을 꺼내 본 뒤에 선택기를 열면, 기다리는 사이에
+   * 브라우저가 "사용자가 누른 것" 으로 쳐 주지 않아 선택기가 뜨지 않는다.
+   */
+  const handleResume = async (): Promise<void> => {
+    if (!resumable) {
+      pickerRef.current?.open();
+      return;
+    }
+
+    const stored = await takeFiles();
+    if (stored.length === 0) {
+      closeUploadToast.current = showToast({
+        message: "맡겨 둔 사진을 찾지 못했어요. 다시 골라 주세요.",
+        tone: "error",
+      });
+      return;
+    }
+
+    start(
+      stored.map(({ file }) => file),
+      { storedIds: stored.map(({ id }) => id) },
+    );
   };
 
   /**
@@ -211,7 +244,8 @@ export const MediaUploader = ({
       {showUnfinished && (
         <UnfinishedUploadNotice
           count={unfinished.total - unfinished.registered}
-          onRetry={() => pickerRef.current?.open()}
+          resumable={resumable}
+          onRetry={() => void handleResume()}
           onDismiss={dismissUnfinished}
         />
       )}

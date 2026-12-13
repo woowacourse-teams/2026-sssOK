@@ -19,9 +19,17 @@ import {
   beginUnfinishedUpload,
   endUnfinishedUpload,
   getUnfinishedUploadOf,
+  markUnfinishedFilesSaved,
   markUnfinishedReported,
   setUnfinishedTotal,
+  touchUnfinishedUpload,
 } from "./unfinishedUpload";
+import {
+  clearUnfinishedFiles,
+  createUploadFileId,
+  removeUnfinishedFiles,
+  saveUnfinishedFiles,
+} from "./unfinishedFiles";
 import { uploadFiles } from "./uploadFiles";
 
 export interface UseMediaUploadOptions {
@@ -52,6 +60,14 @@ export interface UseMediaUploadOptions {
   onError?: (error: unknown) => void;
 }
 
+export interface StartUploadOptions {
+  /**
+   * 기기에 맡겨 둔 원본을 이어 올릴 때, `files` 와 같은 순서의 보관 키 (#947).
+   * 이미 맡겨 둔 것이라 다시 저장하지 않고, 등록되는 대로 그 키를 지운다.
+   */
+  storedIds?: string[];
+}
+
 /**
  * 업로드 한 판을 굴리면서 진행 바가 볼 상태를 들고 있는다.
  *
@@ -68,7 +84,7 @@ export const useMediaUpload = ({
   onError,
 }: UseMediaUploadOptions): {
   progress: UploadProgressSnapshot | null;
-  start: (files: File[]) => Promise<void>;
+  start: (files: File[], options?: StartUploadOptions) => Promise<void>;
   cancel: () => void;
 } => {
   const [progress, setProgress] = useState<UploadProgressState | null>(null);
@@ -96,7 +112,7 @@ export const useMediaUpload = ({
     [],
   );
 
-  const start = async (files: File[]): Promise<void> => {
+  const start = async (files: File[], options: StartUploadOptions = {}): Promise<void> => {
     // 이미 한 판이 돌고 있다. 두 판을 겹치면 진행 바가 어느 쪽을 세는지 알 수 없다.
     if (files.length === 0 || abortRef.current !== null) {
       return;
@@ -122,9 +138,16 @@ export const useMediaUpload = ({
     // 끝나기 전에 갤러리를 떠나도 이 판이 어느 방 것인지 남도록 시작할 때 잡아 둔다
     const analyticsRoom = getAnalyticsRoom();
 
+    const { storedIds } = options;
+    const resumed = storedIds !== undefined && storedIds.length === files.length;
+
     track(
       "Photo Upload Started",
-      { photo_count: files.length, total_bytes: files.reduce((sum, file) => sum + file.size, 0) },
+      {
+        photo_count: files.length,
+        total_bytes: files.reduce((sum, file) => sum + file.size, 0),
+        ...(resumed ? { resumed: true } : {}),
+      },
       analyticsRoom,
     );
 
@@ -139,7 +162,33 @@ export const useMediaUpload = ({
       total: files.length,
       startedAt: Date.now(),
       room: analyticsRoom,
+      filesSaved: resumed,
     });
+
+    /*
+     * 원본을 기기에 맡긴다. 돌아왔을 때 사진을 다시 고르지 않고 이어 올리려는 것이다.
+     * 업로드는 이것을 기다리지 않는다 — 수백 MB 를 쓰는 동안 첫 사진이 출발하지 못하면 안 된다.
+     * 이어 올리는 판은 이미 맡겨 둔 것을 그대로 쓴다.
+     */
+    const ids = resumed ? storedIds : files.map(() => createUploadFileId());
+    const idOf = new Map(files.map((file, index) => [file, ids[index]]));
+    const idsOf = (some: File[]): string[] =>
+      some.flatMap((file) => {
+        const id = idOf.get(file);
+        return id === undefined ? [] : [id];
+      });
+    if (!resumed) {
+      void saveUnfinishedFiles(
+        roomId,
+        files.map((file, index) => ({ id: ids[index], file })),
+      ).then((saved) => {
+        if (saved) markUnfinishedFilesSaved(roomId, runKey);
+      });
+    }
+    /** 이 판의 기록이 지워졌으면 맡긴 원본도 지운다. 다른 판의 것은 건드리지 않는다. */
+    const finish = (keep: Parameters<typeof endUnfinishedUpload>[2]): void => {
+      if (endUnfinishedUpload(roomId, runKey, keep)) void clearUnfinishedFiles(roomId);
+    };
 
     /*
      * 페이지가 닫히는 순간 그때까지의 결말을 남긴다. 판이 끝나야 남기는 이벤트는 탭을 닫으면
@@ -148,6 +197,7 @@ export const useMediaUpload = ({
      */
     let reportedOnHide = false;
     const reportOnHide = (): void => {
+      touchUnfinishedUpload(roomId, runKey);
       const entry = getUnfinishedUploadOf(roomId, runKey);
       if (entry === null || entry.reported) return;
       if (trackUploadInterrupted(entry, "page_left")) {
@@ -167,9 +217,15 @@ export const useMediaUpload = ({
         onRejected,
         onStarted: (targets) => {
           setUnfinishedTotal(roomId, runKey, targets.length);
+          // 발급이 거절한 원본은 이어 올려도 또 거절된다. 맡긴 것에서 뺀다.
+          const issued = new Set(targets.map(({ file }) => file));
+          void removeUnfinishedFiles(roomId, idsOf(files.filter((file) => !issued.has(file))));
           update((state) => withTargets(state, targets));
         },
-        onBatchRegistered: (count) => addUnfinishedRegistered(roomId, runKey, count),
+        onBatchRegistered: (registered) => {
+          addUnfinishedRegistered(roomId, runKey, registered.length);
+          void removeUnfinishedFiles(roomId, idsOf(registered));
+        },
         onProgress: (one) => update((state) => withProgress(state, one)),
         onUploaded: (one) => update((state) => withUploaded(state, one)),
         onPreviewReady: (media) => {
@@ -183,7 +239,7 @@ export const useMediaUpload = ({
       if (previewedIds.length > 0) onPreviewDiscarded?.(previewedIds);
       if (!reportedOnHide) trackUploadError(files.length, analyticsRoom);
       // 화면에 남아 있으면 오류 안내가 이 판을 설명한다. 떠났다면 돌아왔을 때 알린다.
-      endUnfinishedUpload(roomId, runKey, leftRef.current ? { reported: true } : null);
+      finish(leftRef.current ? { reported: true } : null);
       if (isCurrent()) {
         onError?.(error);
       }
@@ -216,9 +272,7 @@ export const useMediaUpload = ({
        * 모달이, 뒤는 사용자 자신이 결말을 안다. 화면을 벗어나 끊긴 판만 남긴다 (#947).
        */
       const registeredCount = result.registered.length + result.alreadyRegistered;
-      endUnfinishedUpload(
-        roomId,
-        runKey,
+      finish(
         leftRef.current
           ? {
               total: registeredCount + result.failed.length,
@@ -241,7 +295,7 @@ export const useMediaUpload = ({
   const cancel = (): void => {
     // 스스로 그만둔 판이다. 등록이 끝나기 전에 화면을 벗어나더라도 다시 올리라고 권하지 않는다.
     if (runKeyRef.current !== null) {
-      endUnfinishedUpload(roomId, runKeyRef.current, null);
+      if (endUnfinishedUpload(roomId, runKeyRef.current, null)) void clearUnfinishedFiles(roomId);
       runKeyRef.current = null;
     }
     abortRef.current?.abort();

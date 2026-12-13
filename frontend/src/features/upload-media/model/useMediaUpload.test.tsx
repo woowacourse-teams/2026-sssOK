@@ -8,6 +8,11 @@ import { MOCK_R2_BASE_URL } from "@/mocks/handlers/upload";
 import { server } from "@/mocks/server";
 import { API_BASE_URL } from "@/shared/config";
 import { setAnalyticsRoom, track, trackConfirmed } from "@/shared/lib/analytics";
+import {
+  loadUnfinishedFiles,
+  resetUnfinishedFilesForTest,
+  saveUnfinishedFiles,
+} from "./unfinishedFiles";
 import { readUnfinishedUpload } from "./unfinishedUpload";
 import { useMediaUpload } from "./useMediaUpload";
 
@@ -60,7 +65,7 @@ const renderUpload = (
 ): RenderHookResult<
   {
     progress: UploadProgressSnapshot | null;
-    start: (files: File[]) => Promise<void>;
+    start: ReturnType<typeof useMediaUpload>["start"];
     cancel: () => void;
   },
   unknown
@@ -484,7 +489,14 @@ describe("끝내지 못한 업로드 기록 (#947)", () => {
     return { release: () => release() };
   };
 
-  afterEach(() => localStorage.clear());
+  afterEach(() => {
+    localStorage.clear();
+    resetUnfinishedFilesForTest();
+  });
+
+  /** 보관소에 남은 원본의 이름 */
+  const storedNames = async (): Promise<string[]> =>
+    (await loadUnfinishedFiles(MOCK_ROOM_ID)).map(({ file }) => file.name);
 
   it("올리는 도중 화면을 벗어나면 못 올린 장수를 남긴다", async () => {
     await enterRoom();
@@ -508,7 +520,10 @@ describe("끝내지 못한 업로드 기록 (#947)", () => {
       total: 3,
       registered: 2,
       reported: true,
+      filesSaved: true,
     });
+    // 방에 올라간 원본은 지우고, 못 올린 것만 이어 올리려고 남긴다
+    expect(await storedNames()).toEqual(["c.png"]);
   });
 
   it("사용자가 취소한 판은 남기지 않는다", async () => {
@@ -525,6 +540,7 @@ describe("끝내지 못한 업로드 기록 (#947)", () => {
     await act(() => running);
 
     expect(readUnfinishedUpload(MOCK_ROOM_ID)).toBeNull();
+    expect(await storedNames()).toEqual([]);
   });
 
   it("화면에 남아 끝까지 돈 판은 남기지 않는다 — 실패는 실패 모달이 알린다", async () => {
@@ -535,6 +551,34 @@ describe("끝내지 못한 업로드 기록 (#947)", () => {
 
     expect(readUnfinishedUpload(MOCK_ROOM_ID)).toBeNull();
     expect(localStorage.getItem(`sssok:unfinished-upload:${MOCK_ROOM_ID}`)).toBeNull();
+    // 사진 원본이 기기에 남지 않는다
+    expect(await storedNames()).toEqual([]);
+  });
+
+  it("맡겨 둔 원본으로 이어 올리면 다시 맡기지 않고, 올라가는 대로 지운다", async () => {
+    await enterRoom();
+    const stored = [
+      { id: "kept-a", file: fileOf("a.jpg", 3) },
+      { id: "kept-b", file: fileOf("b.jpg", 3) },
+    ];
+    await saveUnfinishedFiles(MOCK_ROOM_ID, stored);
+    const { result } = renderUpload();
+    jest.mocked(track).mockClear();
+
+    await act(() =>
+      result.current.start(
+        stored.map(({ file }) => file),
+        { storedIds: stored.map(({ id }) => id) },
+      ),
+    );
+
+    expect(track).toHaveBeenCalledWith(
+      "Photo Upload Started",
+      expect.objectContaining({ photo_count: 2, resumed: true }),
+      null,
+    );
+    expect(await storedNames()).toEqual([]);
+    expect(readUnfinishedUpload(MOCK_ROOM_ID)).toBeNull();
   });
 
   it("탭이 닫히면 그때까지의 결말을 비콘으로 남기고, 판이 끝나도 다시 남기지 않는다", async () => {

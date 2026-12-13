@@ -11,6 +11,11 @@ import { MOCK_R2_BASE_URL } from "@/mocks/handlers/upload";
 import { server } from "@/mocks/server";
 import { API_BASE_URL } from "@/shared/config";
 import { MAX_IMAGE_BYTES } from "../lib/mediaFileRules";
+import {
+  loadUnfinishedFiles,
+  resetUnfinishedFilesForTest,
+  saveUnfinishedFiles,
+} from "../model/unfinishedFiles";
 import { MediaUploader, type MediaUploaderHandle } from "./MediaUploader";
 import { UPLOAD_BUTTON_LABEL } from "./UploadButton";
 
@@ -543,7 +548,12 @@ it("새 업로드를 시작하면 이전 업로드 오류 안내를 닫는다", 
 });
 
 describe("끝내지 못한 업로드 (#947)", () => {
-  const leftOver = (total: number, registered: number): void =>
+  /** 이전 페이지가 남긴 기록. 기본은 원본을 맡기지 못했거나 시간이 지난 판이다. */
+  const leftOver = (
+    total: number,
+    registered: number,
+    { filesSaved = false, lastActiveAt = 0 }: { filesSaved?: boolean; lastActiveAt?: number } = {},
+  ): void =>
     localStorage.setItem(
       `sssok:unfinished-upload:${MOCK_ROOM_ID}`,
       JSON.stringify({
@@ -553,10 +563,27 @@ describe("끝내지 못한 업로드 (#947)", () => {
         startedAt: 0,
         reported: true,
         room: null,
+        filesSaved,
+        lastActiveAt,
       }),
     );
 
-  afterEach(() => localStorage.clear());
+  /** 10분 안에 돌아온 판. 남은 원본을 기기에 맡겨 두었다. */
+  const leftOverWithFiles = async (names: string[]): Promise<void> => {
+    await saveUnfinishedFiles(
+      MOCK_ROOM_ID,
+      names.map((name) => ({ id: name, file: fileOf(name) })),
+    );
+    leftOver(names.length + 3, 3, { filesSaved: true, lastActiveAt: Date.now() });
+  };
+
+  const storedNames = async (): Promise<string[]> =>
+    (await loadUnfinishedFiles(MOCK_ROOM_ID)).map(({ file }) => file.name);
+
+  afterEach(() => {
+    localStorage.clear();
+    resetUnfinishedFilesForTest();
+  });
 
   it("갤러리에 돌아오면 남은 장수와 다시 올리기를 보여 준다", () => {
     leftOver(30, 10);
@@ -567,7 +594,45 @@ describe("끝내지 못한 업로드 (#947)", () => {
     expect(screen.queryByRole("button", { name: UPLOAD_BUTTON_LABEL })).not.toBeInTheDocument();
   });
 
-  it("다시 올리기는 사진 선택기를 다시 연다 — 골랐던 파일은 화면을 벗어나며 사라졌다", async () => {
+  it("10분 안에 돌아오면 사진을 다시 고르지 않고 남은 것만 이어 올린다", async () => {
+    await enterRoom();
+    const user = userEvent.setup();
+    await leftOverWithFiles(["a.jpg", "b.jpg"]);
+    renderUploader();
+    const click = jest.spyOn(getFileInput(), "click");
+
+    await user.click(await screen.findByRole("button", { name: "이어 올리기" }));
+    await settled();
+
+    expect(click).not.toHaveBeenCalled();
+    expect(await screen.findByText("2장을 올렸어요.")).toBeInTheDocument();
+    expect(screen.queryByText(/업로드가 멈췄어요/)).not.toBeInTheDocument();
+    expect(await storedNames()).toEqual([]);
+  });
+
+  it("맡긴 원본을 찾지 못하면 알리고, 그 뒤로는 사진을 다시 고르게 한다", async () => {
+    const user = userEvent.setup();
+    leftOver(30, 10, { filesSaved: true, lastActiveAt: Date.now() });
+    renderUploader();
+
+    await user.click(screen.getByRole("button", { name: "이어 올리기" }));
+
+    expect(
+      await screen.findByText("맡겨 둔 사진을 찾지 못했어요. 다시 골라 주세요."),
+    ).toBeInTheDocument();
+    expect(screen.getByRole("button", { name: "다시 올리기" })).toBeInTheDocument();
+  });
+
+  it("10분이 지나 돌아오면 맡긴 원본을 지우고 사진을 다시 고르게 한다", async () => {
+    await saveUnfinishedFiles(MOCK_ROOM_ID, [{ id: "a", file: fileOf("a.jpg") }]);
+    leftOver(30, 10, { filesSaved: true, lastActiveAt: Date.now() - 10 * 60 * 1000 });
+    renderUploader();
+
+    expect(screen.getByRole("button", { name: "다시 올리기" })).toBeInTheDocument();
+    await waitFor(async () => expect(await storedNames()).toEqual([]));
+  });
+
+  it("다시 올리기는 사진 선택기를 다시 연다 — 맡긴 원본이 없다", async () => {
     const user = userEvent.setup();
     leftOver(30, 10);
     renderUploader();
@@ -598,6 +663,7 @@ describe("끝내지 못한 업로드 (#947)", () => {
 
     await user.click(screen.getByRole("button", { name: "안내 닫기" }));
     expect(screen.queryByText("20장 업로드가 멈췄어요")).not.toBeInTheDocument();
+    expect(await storedNames()).toEqual([]);
     expect(getUploadButton()).toBeInTheDocument();
 
     unmount();
@@ -657,6 +723,7 @@ describe("업로드 중 화면 벗어나기 (#947)", () => {
         screen.getByRole("heading", { name: "아직 사진을 올리는 중이에요" }),
       ).toBeInTheDocument();
       expect(screen.getByText(/남은 2장은 올라가지 않아요/)).toBeInTheDocument();
+      expect(screen.getByText(/나중에 갤러리에서 다시 올릴 수 있어요/)).toBeInTheDocument();
 
       await user.click(screen.getByRole("button", { name: "계속 올리기" }));
       expect(screen.queryByText("방 목록 화면")).not.toBeInTheDocument();

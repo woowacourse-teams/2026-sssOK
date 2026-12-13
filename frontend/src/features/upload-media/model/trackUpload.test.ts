@@ -151,6 +151,8 @@ describe("trackUploadInterrupted (#947)", () => {
     startedAt: Date.now() - 1000,
     reported: false,
     room: ROOM,
+    filesSaved: false,
+    lastActiveAt: Date.now() - 1000,
   });
 
   it("탭을 닫을 때 한 장이라도 등록됐으면 성공으로, 남은 장수는 실패 수로 비콘에 싣는다", () => {

@@ -3,13 +3,17 @@ import {
   beginUnfinishedUpload,
   clearUnfinishedUpload,
   endUnfinishedUpload,
+  isResumable,
+  keepsUnfinishedFiles,
+  markUnfinishedFilesSaved,
   readUnfinishedUpload,
   setUnfinishedTotal,
 } from "./unfinishedUpload";
+import { RESUME_WINDOW_MS } from "../config";
 
 const ROOM_ID = 7;
 const begin = (runKey: string, total = 5): void =>
-  beginUnfinishedUpload(ROOM_ID, { runKey, total, startedAt: 0, room: null });
+  beginUnfinishedUpload(ROOM_ID, { runKey, total, startedAt: 0, room: null, filesSaved: false });
 
 afterEach(() => localStorage.clear());
 
@@ -76,9 +80,67 @@ describe("끝내지 못한 업로드 기록 (#947)", () => {
         startedAt: 0,
         reported: false,
         room: null,
+        filesSaved: true,
+        lastActiveAt: 0,
       }),
     );
 
     expect(readUnfinishedUpload(ROOM_ID)).toMatchObject({ total: 30, registered: 10 });
+  });
+
+  it("기록을 지운 판만 참을 돌려준다 — 그때만 맡긴 원본을 지운다", () => {
+    begin("old");
+    begin("new");
+
+    expect(endUnfinishedUpload(ROOM_ID, "old", null)).toBe(false);
+    expect(endUnfinishedUpload(ROOM_ID, "new", null)).toBe(true);
+  });
+});
+
+describe("이어 올리기 시간 (#947)", () => {
+  const leftAt = (): ReturnType<typeof readUnfinishedUpload> => {
+    endUnfinishedUpload(ROOM_ID, "run", {});
+    return readUnfinishedUpload(ROOM_ID);
+  };
+
+  it("원본을 다 맡겼고 10분이 지나지 않았으면 이어 올릴 수 있다", () => {
+    begin("run");
+    markUnfinishedFilesSaved(ROOM_ID, "run");
+    const entry = leftAt()!;
+
+    expect(isResumable(entry, entry.lastActiveAt + RESUME_WINDOW_MS - 1)).toBe(true);
+    expect(keepsUnfinishedFiles(ROOM_ID, entry.lastActiveAt + RESUME_WINDOW_MS - 1)).toBe(true);
+  });
+
+  it("10분이 지나면 사진을 다시 고르게 하고 맡긴 원본은 둘 이유가 없다", () => {
+    begin("run");
+    markUnfinishedFilesSaved(ROOM_ID, "run");
+    const entry = leftAt()!;
+
+    expect(isResumable(entry, entry.lastActiveAt + RESUME_WINDOW_MS)).toBe(false);
+    expect(keepsUnfinishedFiles(ROOM_ID, entry.lastActiveAt + RESUME_WINDOW_MS)).toBe(false);
+  });
+
+  it("원본을 다 맡기지 못했으면 시간 안이어도 사진을 다시 고르게 한다", () => {
+    begin("run");
+    const entry = leftAt()!;
+
+    expect(isResumable(entry, entry.lastActiveAt)).toBe(false);
+  });
+
+  it("이 페이지에서 아직 도는 판의 원본은 시간이 지나도 남긴다", () => {
+    begin("run");
+
+    expect(keepsUnfinishedFiles(ROOM_ID, Date.now() + RESUME_WINDOW_MS * 2)).toBe(true);
+  });
+
+  it("등록이 오갈 때마다 시간을 다시 센다", () => {
+    jest.useFakeTimers({ now: 1_000 });
+    begin("run");
+    jest.setSystemTime(5_000);
+    addUnfinishedRegistered(ROOM_ID, "run", 1);
+    jest.useRealTimers();
+
+    expect(leftAt()?.lastActiveAt).toBe(5_000);
   });
 });

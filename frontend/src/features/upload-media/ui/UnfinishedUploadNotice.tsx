@@ -7,6 +7,8 @@ import { Dock } from "./UploadProgressBar.styles";
 export interface UnfinishedUploadNoticeProps {
   /** 끝내지 못한 장수 */
   count: number;
+  /** 기기에 맡겨 둔 원본으로 사진을 다시 고르지 않고 이어 올릴 수 있는지 */
+  resumable: boolean;
   onRetry: () => void;
   onDismiss: () => void;
 }
@@ -21,11 +23,13 @@ export const unfinishedUploadMessageOf = (count: number): string => `${count}장
 /**
  * 끝내지 못한 업로드를 알리는 바 (#947). 진행 바가 있던 자리에 뜬다.
  *
- * 화면을 벗어나면 골랐던 파일을 다시 손에 쥘 수 없다. 그래서 다시 올리기는 사진 선택기를
- * 다시 여는 것이다 — 이미 올라간 사진을 또 고르더라도 갤러리에 두 장이 생길 뿐 잃는 건 없다.
+ * 이어 올리기 시간 안이면 기기에 맡겨 둔 원본으로 남은 사진만 이어 올린다 ("이어 올리기").
+ * 시간이 지났거나 원본을 맡기지 못했으면 사진 선택기를 다시 연다 ("다시 올리기") — 같은 이름을
+ * 쓰면 누르기 전에는 사진을 다시 골라야 하는지 알 수 없다.
  */
 export const UnfinishedUploadNotice = ({
   count,
+  resumable,
   onRetry,
   onDismiss,
 }: UnfinishedUploadNoticeProps) => (
@@ -33,7 +37,7 @@ export const UnfinishedUploadNotice = ({
     <FloatingBar>
       <Message>{unfinishedUploadMessageOf(count)}</Message>
       <RetryButton type="button" onClick={onRetry}>
-        다시 올리기
+        {resumable ? "이어 올리기" : "다시 올리기"}
       </RetryButton>
       <DismissButton type="button" aria-label="안내 닫기" onClick={onDismiss}>
         <LuX aria-hidden="true" focusable="false" strokeWidth={1.8} />

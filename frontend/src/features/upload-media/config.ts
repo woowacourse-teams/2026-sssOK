@@ -37,3 +37,11 @@ export const REGISTER_BATCH_SIZE = 5;
  * 큰 사진·영상이 섞여 5장이 차기까지 오래 걸려도 먼저 올라간 사진이 기다리지 않게 한다.
  */
 export const REGISTER_BATCH_INTERVAL_MS = 2_000;
+
+/**
+ * 끝내지 못한 업로드를 사진을 다시 고르지 않고 이어 올릴 수 있는 시간(ms) (#947).
+ *
+ * 그동안은 원본을 기기(IndexedDB)에 맡겨 둔다. 사진 원본이 기기에 오래 남지 않도록 짧게 잡았다.
+ * 지나면 맡긴 파일을 지우고, 다시 올리기는 사진 선택기를 연다. 마지막으로 등록이 오간 때부터 센다.
+ */
+export const RESUME_WINDOW_MS = 10 * 60 * 1000;
