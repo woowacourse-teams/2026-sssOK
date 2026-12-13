@@ -30,3 +30,17 @@ export const RETRY_BACKOFF_MS = [500, 1500];
  */
 export const STALL_TIMEOUT_MS = 30_000;
 
+/**
+ * 연결 문제(끊김·멈춤)로 다시 올리기 전 대기의 시작값과 상한(ms).
+ * 연결 문제는 재시도 횟수를 깎지 않으므로 몇 번이고 다시 오는데, 1초부터 두 배씩 늘려
+ * 30초에서 멈춘다. 오프라인이면 이 대기 전에 연결이 돌아오기를 먼저 기다린다.
+ */
+export const CONNECTION_RETRY_BASE_MS = 1_000;
+export const CONNECTION_RETRY_MAX_MS = 30_000;
+
+/**
+ * 연결 문제가 이만큼 이어지면 그 파일을 실패로 끝낸다. 오프라인으로 기다리는 시간도 여기에 든다.
+ * 네트워크가 아닌 이유(CORS 설정이 깨짐 등)로 상태 0 이 계속 오면 사용자가 취소할 때까지
+ * 업로드가 끝나지 않아서 둔다. 그사이 전송이 조금이라도 진행되면 처음부터 다시 잰다.
+ */
+export const CONNECTION_GIVE_UP_MS = 10 * 60_000;

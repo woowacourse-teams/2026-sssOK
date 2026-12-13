@@ -4,9 +4,12 @@ import { http, HttpResponse } from "msw";
 import { MOCK_ROOM_CODES, MOCK_ROOM_ID } from "@/mocks/handlers/room";
 import { MOCK_R2_BASE_URL } from "@/mocks/handlers/upload";
 import { server } from "@/mocks/server";
+import { ApiError } from "@/shared/api";
 import { API_BASE_URL } from "@/shared/config";
+import { MAX_AUTO_RETRY } from "../config";
 import { issueUploadUrls } from "../api/issueUploadUrls";
 import { reissueUploadUrl } from "../api/reissueUploadUrl";
+import { putToStorage } from "../lib/putToStorage";
 import { uploadOne } from "./uploadOne";
 
 // 백오프를 실제로 기다리면 테스트 하나가 2초를 잡아먹는다. 기다림 자체는
@@ -14,6 +17,27 @@ import { uploadOne } from "./uploadOne";
 jest.mock("../config", () => ({
   ...jest.requireActual("../config"),
   RETRY_BACKOFF_MS: [0, 0],
+  CONNECTION_RETRY_BASE_MS: 0,
+}));
+
+/** 상한을 짧게 줄여 "오래 이어짐" 을 실제로 기다릴 수 있게 한다. 끝나면 되돌린다. */
+const shortenGiveUp = (ms: number): (() => void) => {
+  const config = jest.requireMock<{ CONNECTION_GIVE_UP_MS: number }>("../config");
+  const original = config.CONNECTION_GIVE_UP_MS;
+  config.CONNECTION_GIVE_UP_MS = ms;
+
+  return () => {
+    config.CONNECTION_GIVE_UP_MS = original;
+  };
+};
+
+// 재발급을 몇 번 불렀는지 센다. 동작은 진짜 목 서버로 그대로 보낸다.
+jest.mock("../api/reissueUploadUrl", () => ({
+  reissueUploadUrl: jest.fn(jest.requireActual("../api/reissueUploadUrl").reissueUploadUrl),
+}));
+
+jest.mock("../lib/putToStorage", () => ({
+  putToStorage: jest.fn(jest.requireActual("../lib/putToStorage").putToStorage),
 }));
 
 const TOKEN = "mock-token-10234";
@@ -68,6 +92,25 @@ const interceptPut = (status: number): { count: number } => {
   );
 
   return puts;
+};
+
+/** 스토리지 PUT 이 처음 `count` 번은 응답 없이 끊기고(상태 0), 그 뒤로는 성공한다. */
+const dropPutsFirst = (count: number): { count: number } => {
+  const puts = { count: 0 };
+
+  server.use(
+    http.put(`${MOCK_R2_BASE_URL}/*`, () => {
+      puts.count += 1;
+
+      return puts.count <= count ? HttpResponse.error() : new HttpResponse(null, { status: 200 });
+    }),
+  );
+
+  return puts;
+};
+
+const setOnline = (online: boolean): void => {
+  jest.spyOn(navigator, "onLine", "get").mockReturnValue(online);
 };
 
 const run = (
@@ -165,5 +208,158 @@ describe("uploadOne", () => {
     interceptPut(500);
 
     await expect(run(issued)).resolves.toMatchObject({ ok: false });
+  });
+
+  describe("연결 문제 (#944)", () => {
+    beforeEach(() => {
+      jest.mocked(reissueUploadUrl).mockClear();
+    });
+
+    afterEach(() => {
+      jest.restoreAllMocks();
+    });
+
+    it("끊김은 재시도 횟수를 깎지 않는다 — 몇 번 끊겨도 연결되면 올라간다", async () => {
+      const issued = await issueOne("해변.jpg");
+      // 서버 거절이라면 3번째에서 포기했을 횟수보다 많이 끊는다.
+      const puts = dropPutsFirst(MAX_AUTO_RETRY + 3);
+
+      const result = await run(issued);
+
+      expect(result).toEqual({ ok: true, mediaId: issued.mediaId });
+      expect(puts.count).toBe(MAX_AUTO_RETRY + 4);
+    });
+
+    it("끊겼을 때는 재발급을 부르지 않고 같은 URL 로 다시 보낸다", async () => {
+      const issued = await issueOne("해변.jpg");
+      dropPutsFirst(2);
+
+      await run(issued);
+
+      expect(reissueUploadUrl).not.toHaveBeenCalled();
+      expect(jest.mocked(putToStorage).mock.calls.map(([params]) => params.url)).toEqual(
+        Array(3).fill(issued.uploadUrl),
+      );
+    });
+
+    it("오프라인이면 연결이 돌아올 때까지 기다렸다가 이어서 올린다", async () => {
+      const issued = await issueOne("해변.jpg");
+      const puts = dropPutsFirst(1);
+      setOnline(false);
+
+      const pending = run(issued);
+
+      // 끊긴 첫 요청 뒤로는 온라인이 될 때까지 아무것도 보내지 않는다.
+      await new Promise((resolve) => setTimeout(resolve, 50));
+      expect(puts.count).toBe(1);
+      expect(reissueUploadUrl).not.toHaveBeenCalled();
+
+      setOnline(true);
+      window.dispatchEvent(new Event("online"));
+
+      await expect(pending).resolves.toEqual({ ok: true, mediaId: issued.mediaId });
+      expect(puts.count).toBe(2);
+    });
+
+    it("연결을 기다리는 중에 취소하면 바로 끝난다", async () => {
+      const issued = await issueOne("해변.jpg");
+      dropPutsFirst(1);
+      setOnline(false);
+      const controller = new AbortController();
+
+      const pending = run(issued, controller.signal);
+      await new Promise((resolve) => setTimeout(resolve, 50));
+      controller.abort();
+
+      await expect(pending).resolves.toEqual({
+        ok: false,
+        failure: expect.objectContaining({ code: "UPLOAD_ABORTED" }),
+      });
+    });
+
+    it("멈춰서 끊긴 요청도 횟수를 깎지 않고 다시 보낸다", async () => {
+      const issued = await issueOne("해변.jpg");
+      const put = jest.mocked(putToStorage);
+      for (let count = 0; count <= MAX_AUTO_RETRY + 1; count += 1) {
+        put.mockResolvedValueOnce({ type: "stalled" });
+      }
+
+      const result = await run(issued);
+
+      expect(result).toEqual({ ok: true, mediaId: issued.mediaId });
+      expect(reissueUploadUrl).not.toHaveBeenCalled();
+    });
+
+    it("서버 거절 뒤 재발급이 끊기면 기다렸다가 재발급을 다시 청한다", async () => {
+      const issued = await issueOne("__fail__해변.jpg");
+      const actual = jest.requireActual("../api/reissueUploadUrl").reissueUploadUrl;
+      jest
+        .mocked(reissueUploadUrl)
+        .mockRejectedValueOnce(new ApiError(0, "NETWORK_ERROR", "네트워크 연결을 확인해주세요."))
+        .mockImplementation(actual);
+
+      const result = await run(issued);
+
+      expect(result).toEqual({ ok: true, mediaId: issued.mediaId });
+      expect(reissueUploadUrl).toHaveBeenCalledTimes(2);
+    });
+
+    describe("연결 문제가 오래 이어지면", () => {
+      let restore: () => void;
+
+      beforeEach(() => {
+        restore = shortenGiveUp(100);
+      });
+
+      afterEach(() => {
+        restore();
+      });
+
+      it("온라인인데 계속 끊기면 상한에서 실패로 끝낸다 — 재발급은 하지 않는다", async () => {
+        const issued = await issueOne("해변.jpg");
+        const puts = dropPutsFirst(Number.POSITIVE_INFINITY);
+        // 백오프가 0 이면 상한까지 쉬지 않고 수백 번 쏜다. 대기를 조금 줘서 몇 번만 쏘게 한다.
+        const config = jest.requireMock<{ CONNECTION_RETRY_BASE_MS: number }>("../config");
+        config.CONNECTION_RETRY_BASE_MS = 20;
+
+        const result = await run(issued).finally(() => {
+          config.CONNECTION_RETRY_BASE_MS = 0;
+        });
+
+        expect(result).toEqual({
+          ok: false,
+          failure: expect.objectContaining({ mediaId: issued.mediaId, code: "UPLOAD_FAILED" }),
+        });
+        expect(puts.count).toBeGreaterThan(1);
+        expect(reissueUploadUrl).not.toHaveBeenCalled();
+      });
+
+      it("오프라인이 상한보다 길어지면 연결을 기다리다 실패로 끝낸다", async () => {
+        const issued = await issueOne("해변.jpg");
+        const puts = dropPutsFirst(1);
+        setOnline(false);
+
+        const result = await run(issued);
+
+        expect(result).toEqual({
+          ok: false,
+          failure: expect.objectContaining({ code: "UPLOAD_FAILED" }),
+        });
+        expect(puts.count).toBe(1);
+      });
+
+      it("상한 안에 연결이 돌아오면 그대로 이어서 올린다", async () => {
+        const issued = await issueOne("해변.jpg");
+        dropPutsFirst(1);
+        setOnline(false);
+
+        const pending = run(issued);
+        await new Promise((resolve) => setTimeout(resolve, 30));
+        setOnline(true);
+        window.dispatchEvent(new Event("online"));
+
+        await expect(pending).resolves.toEqual({ ok: true, mediaId: issued.mediaId });
+      });
+    });
   });
 });
