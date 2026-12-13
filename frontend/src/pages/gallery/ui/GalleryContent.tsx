@@ -306,7 +306,10 @@ export const GalleryContent = ({ room, accessToken, userId, nickname }: GalleryC
     },
     onOrganizeRoomChanged: organize.applyRoomChange,
     onOrganizeJobUpdated: organize.applyJobUpdate,
-    onReconnected: () => void organize.resync(),
+    // 끊긴 동안 다른 사람이 올리거나 지운 사진, 폴더 변경은 이벤트로 다시 오지 않는다.
+    onReconnected: () => {
+      void Promise.all([organize.resync(), refreshRoom(), refreshPhotos()]);
+    },
   });
 
   // 폴더 생성 흐름
