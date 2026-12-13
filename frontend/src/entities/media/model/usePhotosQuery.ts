@@ -14,6 +14,11 @@ interface UsePhotosQueryParams {
 const THUMBNAIL_REFRESH_MARGIN_MS = 60 * 1000;
 /** 만료가 코앞이어도 이보다 자주 부르지는 않는다. */
 const MIN_REFRESH_INTERVAL_MS = 30 * 1000;
+/**
+ * 썸네일을 만드는 중인 사진이 있으면 이 주기로 다시 받는다.
+ * 실시간 알림(media.ready)을 놓쳐도 썸네일이 생기면 곧 로딩 칸이 이미지로 바뀐다.
+ */
+export const PROCESSING_REFRESH_INTERVAL_MS = 4 * 1000;
 
 /**
  * 목록을 다시 불러와야 하는 쪽(업로드 직후 등)도 같은 키를 써야 한다.
@@ -50,6 +55,16 @@ export const untilThumbnailsExpire = (
   return Math.max(remaining, MIN_REFRESH_INTERVAL_MS);
 };
 
+const hasProcessingMedia = (data: MediaList | undefined): boolean =>
+  (data?.items ?? []).some((item) => item.status === "PROCESSING" && !item.thumbnailUrl?.trim());
+
+/** 처리 중인 사진이 있는 동안만 짧게 부르고, 모두 준비되면 썸네일 만료 기준으로 돌아간다. */
+export const photosRefetchInterval = (
+  data: MediaList | undefined,
+  now = Date.now(),
+): number | false =>
+  hasProcessingMedia(data) ? PROCESSING_REFRESH_INTERVAL_MS : untilThumbnailsExpire(data, now);
+
 export const shouldRefetchOnFocus = (data: MediaList | undefined, now = Date.now()): boolean => {
   const remaining = untilThumbnailRefresh(data, now);
 
@@ -66,6 +81,6 @@ export const usePhotosQuery = ({
   useQuery({
     queryKey: photosQueryKey(roomId, userId),
     queryFn: () => getPhotos({ roomId, token }),
-    refetchInterval: (query) => untilThumbnailsExpire(query.state.data),
+    refetchInterval: (query) => photosRefetchInterval(query.state.data),
     refetchOnWindowFocus: (query) => shouldRefetchOnFocus(query.state.data),
   });
