@@ -171,6 +171,30 @@ describe("trackUploadInterrupted (#947)", () => {
     );
   });
 
+  it("등록될 때 적어 둔 포맷으로 세고, 적지 못한 장수만 unknown 으로 센다", () => {
+    trackUploadInterrupted({ ...entry(10), formatCounts: { jpeg: 6, heic: 2 } }, "found_later");
+
+    expect(trackConfirmed).toHaveBeenCalledWith(
+      "Photo Uploaded",
+      expect.objectContaining({
+        uploaded_format_counts: { webp: 0, avif: 0, jpeg: 6, heic: 2, unknown: 2 },
+      }),
+      ROOM,
+      { beacon: false },
+    );
+  });
+
+  it("포맷을 모두 적어 뒀으면 unknown 을 붙이지 않는다", () => {
+    trackUploadInterrupted({ ...entry(3), formatCounts: { jpeg: 3 } }, "page_left");
+
+    expect(trackConfirmed).toHaveBeenCalledWith(
+      "Photo Uploaded",
+      expect.objectContaining({ uploaded_format_counts: { webp: 0, avif: 0, jpeg: 3 } }),
+      ROOM,
+      { beacon: true },
+    );
+  });
+
   it("다음 방문 때 찾은 판은 한 장도 없으면 실패로, 비콘 없이 남긴다", () => {
     trackUploadInterrupted(entry(0), "found_later");
 

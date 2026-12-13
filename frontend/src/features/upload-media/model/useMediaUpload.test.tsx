@@ -521,6 +521,7 @@ describe("끝내지 못한 업로드 기록 (#947)", () => {
       registered: 2,
       reported: true,
       filesSaved: true,
+      formatCounts: { jpeg: 2 },
     });
     // 방에 올라간 원본은 지우고, 못 올린 것만 이어 올리려고 남긴다
     expect(await storedNames()).toEqual(["c.png"]);

@@ -22,6 +22,12 @@ export interface UnfinishedUpload {
   reported: boolean;
   /** 시작할 때의 방. 결말을 늦게 남길 때 이 방으로 보낸다. */
   room: AnalyticsRoomContext | null;
+  /**
+   * 등록된 사진의 포맷별 장수. 끊긴 판의 `Photo Uploaded` 가 `trackUpload` 와 같은 기준으로
+   * 포맷을 세려면 등록될 때 적어 둬야 한다 — 판이 끝나지 않으면 올라간 사진 목록이 남지 않는다.
+   * 이 칸이 생기기 전의 기록에는 없다.
+   */
+  formatCounts?: Record<string, number>;
   /** 원본을 기기에 다 맡겼는지. 참이어야 사진을 다시 고르지 않고 이어 올린다. */
   filesSaved: boolean;
   /**
@@ -79,7 +85,13 @@ export const beginUnfinishedUpload = (
   entry: Omit<UnfinishedUpload, "registered" | "reported" | "lastActiveAt">,
 ): void => {
   liveRuns.add(entry.runKey);
-  write(roomId, { ...entry, registered: 0, reported: false, lastActiveAt: Date.now() });
+  write(roomId, {
+    ...entry,
+    registered: 0,
+    formatCounts: {},
+    reported: false,
+    lastActiveAt: Date.now(),
+  });
 };
 
 export const markUnfinishedFilesSaved = (roomId: number, runKey: string): void =>
@@ -92,12 +104,20 @@ export const touchUnfinishedUpload = (roomId: number, runKey: string): void =>
 export const setUnfinishedTotal = (roomId: number, runKey: string, total: number): void =>
   update(roomId, runKey, (entry) => ({ ...entry, total }));
 
-export const addUnfinishedRegistered = (roomId: number, runKey: string, count: number): void =>
-  update(roomId, runKey, (entry) => ({
-    ...entry,
-    registered: entry.registered + count,
-    lastActiveAt: Date.now(),
-  }));
+/** 등록 묶음 하나가 통과했다. 등록된 사진마다 포맷 하나씩 받는다. */
+export const addUnfinishedRegistered = (roomId: number, runKey: string, formats: string[]): void =>
+  update(roomId, runKey, (entry) => {
+    const formatCounts = { ...entry.formatCounts };
+    formats.forEach((format) => {
+      formatCounts[format] = (formatCounts[format] ?? 0) + 1;
+    });
+    return {
+      ...entry,
+      registered: entry.registered + formats.length,
+      formatCounts,
+      lastActiveAt: Date.now(),
+    };
+  });
 
 /**
  * 이 페이지에서 판이 끝났다. `keep` 이 `null` 이면 기록을 지우고, 있으면 고쳐서 남긴다.

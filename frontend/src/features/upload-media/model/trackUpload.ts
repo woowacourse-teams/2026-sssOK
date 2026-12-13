@@ -6,7 +6,7 @@ import type { UnfinishedUpload } from "./unfinishedUpload";
 const UPLOAD_FORMATS = ["jpeg", "png", "gif", "webp", "heic", "heif", "avif", "mp4", "webm", "mov"];
 
 /** 서버의 포맷 판별과 같이 확장자를 우선한다. 파일명 자체는 이벤트로 보내지 않는다. */
-const formatOf = (fileName: string, mimeType: string): string => {
+export const formatOf = (fileName: string, mimeType: string): string => {
   const extension = fileName
     ?.match(/\.([^.]+)$/)?.[1]
     .trim()
@@ -101,10 +101,11 @@ export const trackUploadError = (fileCount: number, room: AnalyticsRoomContext |
  * 판이 끝나야 남기는 `trackUpload` 는 탭을 닫거나 앱이 꺼지면 영영 불리지 않는다 — 그러면
  * 그 판은 시작만 있고 결말이 없다. 남은 기록에서 등록된 장수와 못 올린 장수를 읽어 같은
  * 이벤트로 남긴다. 한 장이라도 등록됐으면 성공, 아니면 실패로 세는 기준도 `trackUpload` 와 같다.
- * 포맷은 알 수 없어 모두 `unknown` 으로 센다.
+ * 포맷은 등록될 때마다 기록에 적어 둔 것을 쓴다. 적어 두지 못한 장수(포맷 칸이 없던 예전 기록)만
+ * `unknown` 으로 센다.
  */
 export const trackUploadInterrupted = (
-  { total, registered, startedAt, room }: UnfinishedUpload,
+  { total, registered, startedAt, room, formatCounts = {} }: UnfinishedUpload,
   interrupted: "page_left" | "found_later",
 ): boolean => {
   const failedCount = Math.max(total - registered, 0);
@@ -112,13 +113,19 @@ export const trackUploadInterrupted = (
   const durationMs = interrupted === "page_left" ? Math.round(Date.now() - startedAt) : 0;
 
   if (registered > 0) {
+    const counted = Object.values(formatCounts).reduce((sum, count) => sum + count, 0);
+    const uploadedFormatCounts: Record<string, number> = { webp: 0, avif: 0, ...formatCounts };
+    if (registered > counted) {
+      uploadedFormatCounts.unknown = (uploadedFormatCounts.unknown ?? 0) + registered - counted;
+    }
+
     return trackConfirmed(
       "Photo Uploaded",
       {
         photo_count: registered,
         failed_count: failedCount,
         duration_ms: durationMs,
-        uploaded_format_counts: { webp: 0, avif: 0, unknown: registered },
+        uploaded_format_counts: uploadedFormatCounts,
         interrupted,
       },
       room,

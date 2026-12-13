@@ -12,7 +12,7 @@ import {
   withTargets,
   withUploaded,
 } from "./uploadProgress";
-import { trackUpload, trackUploadError, trackUploadInterrupted } from "./trackUpload";
+import { formatOf, trackUpload, trackUploadError, trackUploadInterrupted } from "./trackUpload";
 import type { PendingMedia, UploadResult } from "./types";
 import {
   addUnfinishedRegistered,
@@ -223,7 +223,11 @@ export const useMediaUpload = ({
           update((state) => withTargets(state, targets));
         },
         onBatchRegistered: (registered) => {
-          addUnfinishedRegistered(roomId, runKey, registered.length);
+          addUnfinishedRegistered(
+            roomId,
+            runKey,
+            registered.map((file) => formatOf(file.name, file.type)),
+          );
           void removeUnfinishedFiles(roomId, idsOf(registered));
         },
         onProgress: (one) => update((state) => withProgress(state, one)),

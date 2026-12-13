@@ -27,13 +27,25 @@ describe("끝내지 못한 업로드 기록 (#947)", () => {
   it("화면을 벗어나 끝난 판은 못 올린 장수와 함께 남는다", () => {
     begin("run");
     setUnfinishedTotal(ROOM_ID, "run", 4);
-    addUnfinishedRegistered(ROOM_ID, "run", 1);
+    addUnfinishedRegistered(ROOM_ID, "run", ["jpeg"]);
     endUnfinishedUpload(ROOM_ID, "run", { reported: true });
 
     expect(readUnfinishedUpload(ROOM_ID)).toMatchObject({
       total: 4,
       registered: 1,
       reported: true,
+    });
+  });
+
+  it("등록된 사진의 포맷을 묶음마다 더해 적는다", () => {
+    begin("run");
+    addUnfinishedRegistered(ROOM_ID, "run", ["jpeg", "heic"]);
+    addUnfinishedRegistered(ROOM_ID, "run", ["jpeg"]);
+    endUnfinishedUpload(ROOM_ID, "run", {});
+
+    expect(readUnfinishedUpload(ROOM_ID)).toMatchObject({
+      registered: 3,
+      formatCounts: { jpeg: 2, heic: 1 },
     });
   });
 
@@ -47,7 +59,7 @@ describe("끝내지 못한 업로드 기록 (#947)", () => {
   it("밀려난 판은 새 판의 기록을 건드리지 못한다", () => {
     begin("old");
     begin("new", 3);
-    addUnfinishedRegistered(ROOM_ID, "old", 3);
+    addUnfinishedRegistered(ROOM_ID, "old", ["jpeg", "jpeg", "jpeg"]);
     endUnfinishedUpload(ROOM_ID, "old", null);
     endUnfinishedUpload(ROOM_ID, "new", {});
 
@@ -138,7 +150,7 @@ describe("이어 올리기 시간 (#947)", () => {
     jest.useFakeTimers({ now: 1_000 });
     begin("run");
     jest.setSystemTime(5_000);
-    addUnfinishedRegistered(ROOM_ID, "run", 1);
+    addUnfinishedRegistered(ROOM_ID, "run", ["jpeg"]);
     jest.useRealTimers();
 
     expect(leftAt()?.lastActiveAt).toBe(5_000);
