@@ -114,8 +114,34 @@ describe("GalleryMediaCard", () => {
       />,
     );
 
-    expect(screen.getByLabelText("미디어 미리보기 생성 중")).toHaveTextContent("준비 중");
+    expect(screen.getByLabelText("미디어 미리보기 생성 중")).toHaveTextContent("사진 준비 중");
     expect(screen.queryByRole("img", { name: media.fileName })).not.toBeInTheDocument();
+  });
+
+  it("처리 중인 영상 칸에는 영상 준비 중이라고 적는다", () => {
+    render(
+      <GalleryMediaCard
+        item={{
+          ...serverItem,
+          media: {
+            ...media,
+            type: "VIDEO",
+            mimeType: "video/mp4",
+            thumbnailUrl: null,
+            width: null,
+            height: null,
+            status: "PROCESSING",
+          },
+        }}
+        roomId={1}
+        userId={2}
+        token="token"
+        isSelected={false}
+        onToggle={jest.fn()}
+      />,
+    );
+
+    expect(screen.getByLabelText("미디어 미리보기 생성 중")).toHaveTextContent("영상 준비 중");
   });
 
   it("처리 중이던 카드는 썸네일을 미리 받은 뒤 같은 카드에서 이미지로 바뀐다", () => {

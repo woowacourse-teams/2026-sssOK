@@ -159,7 +159,9 @@ const GalleryMediaCardView = ({
         {isWaitingForPreview ? (
           <MediaPreviewPlaceholder aria-label="미디어 미리보기 생성 중">
             <LoadingSpinner />
-            <PreparingLabel aria-hidden="true">준비 중</PreparingLabel>
+            <PreparingLabel aria-hidden="true">
+              {isVideo ? "영상 준비 중" : "사진 준비 중"}
+            </PreparingLabel>
           </MediaPreviewPlaceholder>
         ) : (
           <>
@@ -231,7 +233,7 @@ const MediaPreviewPlaceholder = styled.span`
   background-color: ${colors.backgroundSubtle};
 `;
 
-/** 칸이 작아 짧게 쓴다. 미리보기를 만드는 영상 칸에도 쓰므로 "사진"이라고 하지 않는다. */
+/** 칸이 작아 짧게 쓴다. 미리보기를 기다리는 영상 칸에도 쓰므로 종류에 맞춰 적는다. */
 const PreparingLabel = styled.span`
   color: ${colors.textSecondary};
 
