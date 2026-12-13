@@ -1,6 +1,7 @@
-import { type AnalyticsRoomContext, track } from "@/shared/lib";
+import { type AnalyticsRoomContext, track, trackConfirmed } from "@/shared/lib";
 import type { RejectedSelection, SelectionRejectionCode } from "./selectMediaFiles";
 import type { UploadResult } from "./types";
+import type { UnfinishedUpload } from "./unfinishedUpload";
 
 const UPLOAD_FORMATS = ["jpeg", "png", "gif", "webp", "heic", "heif", "avif", "mp4", "webm", "mov"];
 
@@ -92,4 +93,43 @@ export const trackUpload = (
 /** 결말을 만들지도 못하고 판 전체가 무너진 경우 (방·권한 문제 등) */
 export const trackUploadError = (fileCount: number, room: AnalyticsRoomContext | null): void => {
   track("Photo Upload Failed", { reason: "REQUEST_FAILED", failed_count: fileCount }, room);
+};
+
+/**
+ * 끝나기 전에 페이지를 떠난 판의 결말 (#947).
+ *
+ * 판이 끝나야 남기는 `trackUpload` 는 탭을 닫거나 앱이 꺼지면 영영 불리지 않는다 — 그러면
+ * 그 판은 시작만 있고 결말이 없다. 남은 기록에서 등록된 장수와 못 올린 장수를 읽어 같은
+ * 이벤트로 남긴다. 한 장이라도 등록됐으면 성공, 아니면 실패로 세는 기준도 `trackUpload` 와 같다.
+ * 포맷은 알 수 없어 모두 `unknown` 으로 센다.
+ */
+export const trackUploadInterrupted = (
+  { total, registered, startedAt, room }: UnfinishedUpload,
+  interrupted: "page_left" | "found_later",
+): boolean => {
+  const failedCount = Math.max(total - registered, 0);
+  // 다음 방문 때 남기는 판은 끝난 시각을 모른다. 떠난 시각이 아니라는 걸 길이로 오해하지 않게 비운다.
+  const durationMs = interrupted === "page_left" ? Math.round(Date.now() - startedAt) : 0;
+
+  if (registered > 0) {
+    return trackConfirmed(
+      "Photo Uploaded",
+      {
+        photo_count: registered,
+        failed_count: failedCount,
+        duration_ms: durationMs,
+        uploaded_format_counts: { webp: 0, avif: 0, unknown: registered },
+        interrupted,
+      },
+      room,
+      { beacon: interrupted === "page_left" },
+    );
+  }
+
+  return trackConfirmed(
+    "Photo Upload Failed",
+    { reason: "INTERRUPTED", failed_count: failedCount, interrupted },
+    room,
+    { beacon: interrupted === "page_left" },
+  );
 };

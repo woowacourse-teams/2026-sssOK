@@ -12,8 +12,16 @@ import {
   withTargets,
   withUploaded,
 } from "./uploadProgress";
-import { trackUpload, trackUploadError } from "./trackUpload";
+import { trackUpload, trackUploadError, trackUploadInterrupted } from "./trackUpload";
 import type { PendingMedia, UploadResult } from "./types";
+import {
+  addUnfinishedRegistered,
+  beginUnfinishedUpload,
+  endUnfinishedUpload,
+  getUnfinishedUploadOf,
+  markUnfinishedReported,
+  setUnfinishedTotal,
+} from "./unfinishedUpload";
 import { uploadFiles } from "./uploadFiles";
 
 export interface UseMediaUploadOptions {
@@ -71,9 +79,17 @@ export const useMediaUpload = ({
    * 진행률을 흘려서 사라진 바를 되살리는 걸 막는다.
    */
   const runIdRef = useRef(0);
+  /**
+   * 화면을 벗어났는지. 사용자가 누른 취소와 갈라야 한다 — 취소는 스스로 그만둔 것이라 다시
+   * 올리라고 권할 이유가 없지만, 벗어나서 끊긴 판은 갤러리에 돌아왔을 때 알려야 한다 (#947).
+   */
+  const leftRef = useRef(false);
+  /** 지금 화면이 따라가는 판의 기록 키. 취소하면 그 자리에서 기록을 지운다. */
+  const runKeyRef = useRef<string | null>(null);
 
   useEffect(
     () => () => {
+      leftRef.current = true;
       runIdRef.current += 1;
       abortRef.current?.abort();
     },
@@ -112,6 +128,35 @@ export const useMediaUpload = ({
       analyticsRoom,
     );
 
+    /*
+     * 끝내지 못하면 남을 기록 (#947). 탭을 닫으면 아래 어떤 코드도 더 돌지 않으므로, 끝났다고
+     * 지우기 전까지는 "못 끝낸 판" 으로 남는다. 다음에 갤러리에 오면 이것으로 다시 올리기를 권한다.
+     */
+    const runKey = `${Date.now()}-${Math.random().toString(36).slice(2)}`;
+    runKeyRef.current = runKey;
+    beginUnfinishedUpload(roomId, {
+      runKey,
+      total: files.length,
+      startedAt: Date.now(),
+      room: analyticsRoom,
+    });
+
+    /*
+     * 페이지가 닫히는 순간 그때까지의 결말을 남긴다. 판이 끝나야 남기는 이벤트는 탭을 닫으면
+     * 영영 나가지 않는다. 앱 안에서 갤러리를 떠난 뒤에도 판은 뒤에서 마저 돌므로 갤러리가
+     * 아니라 판에 묶는다.
+     */
+    let reportedOnHide = false;
+    const reportOnHide = (): void => {
+      const entry = getUnfinishedUploadOf(roomId, runKey);
+      if (entry === null || entry.reported) return;
+      if (trackUploadInterrupted(entry, "page_left")) {
+        reportedOnHide = true;
+        markUnfinishedReported(roomId, runKey);
+      }
+    };
+    window.addEventListener("pagehide", reportOnHide);
+
     try {
       result = await uploadFiles({
         roomId,
@@ -120,7 +165,11 @@ export const useMediaUpload = ({
         folderIds,
         signal: controller.signal,
         onRejected,
-        onStarted: (targets) => update((state) => withTargets(state, targets)),
+        onStarted: (targets) => {
+          setUnfinishedTotal(roomId, runKey, targets.length);
+          update((state) => withTargets(state, targets));
+        },
+        onBatchRegistered: (count) => addUnfinishedRegistered(roomId, runKey, count),
         onProgress: (one) => update((state) => withProgress(state, one)),
         onUploaded: (one) => update((state) => withUploaded(state, one)),
         onPreviewReady: (media) => {
@@ -132,11 +181,14 @@ export const useMediaUpload = ({
     } catch (error) {
       // 등록이 한 번도 통하지 않았다. 띄운 미리보기는 갤러리에 없는 사진이다.
       if (previewedIds.length > 0) onPreviewDiscarded?.(previewedIds);
-      trackUploadError(files.length, analyticsRoom);
+      if (!reportedOnHide) trackUploadError(files.length, analyticsRoom);
+      // 화면에 남아 있으면 오류 안내가 이 판을 설명한다. 떠났다면 돌아왔을 때 알린다.
+      endUnfinishedUpload(roomId, runKey, leftRef.current ? { reported: true } : null);
       if (isCurrent()) {
         onError?.(error);
       }
     } finally {
+      window.removeEventListener("pagehide", reportOnHide);
       if (isCurrent()) {
         abortRef.current = null;
         setProgress(null);
@@ -157,7 +209,24 @@ export const useMediaUpload = ({
         .map(({ mediaId }) => mediaId)
         .filter((mediaId) => previewedIds.includes(mediaId));
       if (discarded.length > 0) onPreviewDiscarded?.(discarded);
-      trackUpload(result, performance.now() - startedAt, analyticsRoom);
+      if (!reportedOnHide) trackUpload(result, performance.now() - startedAt, analyticsRoom);
+
+      /*
+       * 화면에 남아 끝까지 본 판, 그리고 사용자가 스스로 취소한 판은 기록을 지운다 — 앞은 실패
+       * 모달이, 뒤는 사용자 자신이 결말을 안다. 화면을 벗어나 끊긴 판만 남긴다 (#947).
+       */
+      const registeredCount = result.registered.length + result.alreadyRegistered;
+      endUnfinishedUpload(
+        roomId,
+        runKey,
+        leftRef.current
+          ? {
+              total: registeredCount + result.failed.length,
+              registered: registeredCount,
+              reported: true,
+            }
+          : null,
+      );
       onSettled?.(result, { superseded: !isCurrent() });
     }
   };
@@ -170,6 +239,11 @@ export const useMediaUpload = ({
    * 사용자는 취소가 안 먹은 걸로 본다.
    */
   const cancel = (): void => {
+    // 스스로 그만둔 판이다. 등록이 끝나기 전에 화면을 벗어나더라도 다시 올리라고 권하지 않는다.
+    if (runKeyRef.current !== null) {
+      endUnfinishedUpload(roomId, runKeyRef.current, null);
+      runKeyRef.current = null;
+    }
     abortRef.current?.abort();
     abortRef.current = null;
     runIdRef.current += 1;

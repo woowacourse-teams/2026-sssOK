@@ -1,9 +1,13 @@
-import { track } from "@/shared/lib/analytics";
+import { track, trackConfirmed } from "@/shared/lib/analytics";
 import type { Media, RejectedFile } from "../api/types";
-import { trackUpload, trackUploadError } from "./trackUpload";
+import { trackUpload, trackUploadError, trackUploadInterrupted } from "./trackUpload";
 import type { FailedUpload, UploadResult } from "./types";
+import type { UnfinishedUpload } from "./unfinishedUpload";
 
-jest.mock("@/shared/lib/analytics", () => ({ track: jest.fn() }));
+jest.mock("@/shared/lib/analytics", () => ({
+  track: jest.fn(),
+  trackConfirmed: jest.fn(() => true),
+}));
 
 const media = (
   mediaId: number,
@@ -135,6 +139,44 @@ describe("trackUploadError", () => {
       "Photo Upload Failed",
       { reason: "REQUEST_FAILED", failed_count: 5 },
       ROOM,
+    );
+  });
+});
+
+describe("trackUploadInterrupted (#947)", () => {
+  const entry = (registered: number): UnfinishedUpload => ({
+    runKey: "run",
+    total: 30,
+    registered,
+    startedAt: Date.now() - 1000,
+    reported: false,
+    room: ROOM,
+  });
+
+  it("탭을 닫을 때 한 장이라도 등록됐으면 성공으로, 남은 장수는 실패 수로 비콘에 싣는다", () => {
+    trackUploadInterrupted(entry(10), "page_left");
+
+    expect(trackConfirmed).toHaveBeenCalledWith(
+      "Photo Uploaded",
+      expect.objectContaining({
+        photo_count: 10,
+        failed_count: 20,
+        uploaded_format_counts: { webp: 0, avif: 0, unknown: 10 },
+        interrupted: "page_left",
+      }),
+      ROOM,
+      { beacon: true },
+    );
+  });
+
+  it("다음 방문 때 찾은 판은 한 장도 없으면 실패로, 비콘 없이 남긴다", () => {
+    trackUploadInterrupted(entry(0), "found_later");
+
+    expect(trackConfirmed).toHaveBeenCalledWith(
+      "Photo Upload Failed",
+      { reason: "INTERRUPTED", failed_count: 30, interrupted: "found_later" },
+      ROOM,
+      { beacon: false },
     );
   });
 });

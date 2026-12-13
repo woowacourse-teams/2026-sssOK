@@ -29,6 +29,7 @@ export const uploadFiles = async ({
   onStarted,
   onUploaded,
   onPreviewReady,
+  onBatchRegistered,
   signal,
 }: UploadFilesOptions): Promise<UploadResult> => {
   const { issued, rejected } = await issueUploadUrls(
@@ -64,7 +65,14 @@ export const uploadFiles = async ({
   const previews = createUploadPreviews(signal);
   const deliveries: Promise<void>[] = [];
   const batcher = createRegisterBatcher({
-    register: (mediaIds) => registerMedia(roomId, { mediaIds }, token),
+    register: async (mediaIds) => {
+      const response = await registerMedia(roomId, { mediaIds }, token);
+      const alreadyCompleted = response.failed.filter(
+        ({ code }) => code === "UPLOAD_ALREADY_COMPLETED",
+      ).length;
+      onBatchRegistered?.(response.registered.length + alreadyCompleted);
+      return response;
+    },
     batchSize: REGISTER_BATCH_SIZE,
     intervalMs: REGISTER_BATCH_INTERVAL_MS,
   });

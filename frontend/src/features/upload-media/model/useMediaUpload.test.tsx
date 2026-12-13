@@ -7,12 +7,14 @@ import { MOCK_ROOM_CODES, MOCK_ROOM_ID } from "@/mocks/handlers/room";
 import { MOCK_R2_BASE_URL } from "@/mocks/handlers/upload";
 import { server } from "@/mocks/server";
 import { API_BASE_URL } from "@/shared/config";
-import { setAnalyticsRoom, track } from "@/shared/lib/analytics";
+import { setAnalyticsRoom, track, trackConfirmed } from "@/shared/lib/analytics";
+import { readUnfinishedUpload } from "./unfinishedUpload";
 import { useMediaUpload } from "./useMediaUpload";
 
 jest.mock("@/shared/lib/analytics", () => ({
   ...jest.requireActual("@/shared/lib/analytics"),
   track: jest.fn(),
+  trackConfirmed: jest.fn(() => true),
 }));
 
 const TOKEN = "mock-token-10234";
@@ -459,5 +461,111 @@ describe("등록되지 못한 미리보기 거두기 (#946)", () => {
     });
 
     expect(onPreviewDiscarded).not.toHaveBeenCalled();
+  });
+});
+
+describe("끝내지 못한 업로드 기록 (#947)", () => {
+  /**
+   * `.png` 만 붙잡고 나머지는 목이 정상으로 받는다. 받은 것만 등록이 통과한다.
+   * 붙잡은 요청은 목 안에서 끊기지 않으므로, 판을 끝내려면 마지막에 풀어 줘야 한다.
+   */
+  const holdPngs = (): { release: () => void } => {
+    let release = (): void => {};
+    const released = new Promise<void>((resolve) => {
+      release = resolve;
+    });
+    server.use(
+      http.put(`${MOCK_R2_BASE_URL}/*`, async ({ request }) => {
+        if (!new URL(request.url).pathname.endsWith(".png")) return undefined;
+        await released;
+        return new HttpResponse(null, { status: 500 });
+      }),
+    );
+    return { release: () => release() };
+  };
+
+  afterEach(() => localStorage.clear());
+
+  it("올리는 도중 화면을 벗어나면 못 올린 장수를 남긴다", async () => {
+    await enterRoom();
+    const hold = holdPngs();
+    const { result, unmount } = renderUpload();
+
+    const running = startUpload(result, [
+      fileOf("a.jpg", 3),
+      fileOf("b.jpg", 3),
+      fileOf("c.png", 3),
+    ]);
+    await waitFor(() => expect(result.current.progress?.completedCount).toBe(2));
+    // 도는 판은 이 페이지가 들고 있어 아직 안내하지 않는다
+    expect(readUnfinishedUpload(MOCK_ROOM_ID)).toBeNull();
+
+    unmount();
+    hold.release();
+    await act(() => running);
+
+    expect(readUnfinishedUpload(MOCK_ROOM_ID)).toMatchObject({
+      total: 3,
+      registered: 2,
+      reported: true,
+    });
+  });
+
+  it("사용자가 취소한 판은 남기지 않는다", async () => {
+    await enterRoom();
+    const hold = holdPngs();
+    const { result, unmount } = renderUpload();
+
+    const running = startUpload(result, [fileOf("a.jpg", 3), fileOf("c.png", 3)]);
+    await waitFor(() => expect(result.current.progress?.completedCount).toBe(1));
+    act(() => result.current.cancel());
+    // 등록이 끝나기 전에 화면을 벗어나도 다시 올리라고 권하지 않는다
+    unmount();
+    hold.release();
+    await act(() => running);
+
+    expect(readUnfinishedUpload(MOCK_ROOM_ID)).toBeNull();
+  });
+
+  it("화면에 남아 끝까지 돈 판은 남기지 않는다 — 실패는 실패 모달이 알린다", async () => {
+    await enterRoom();
+    const { result } = renderUpload();
+
+    await act(() => result.current.start([fileOf("a.jpg", 3)]));
+
+    expect(readUnfinishedUpload(MOCK_ROOM_ID)).toBeNull();
+    expect(localStorage.getItem(`sssok:unfinished-upload:${MOCK_ROOM_ID}`)).toBeNull();
+  });
+
+  it("탭이 닫히면 그때까지의 결말을 비콘으로 남기고, 판이 끝나도 다시 남기지 않는다", async () => {
+    await enterRoom();
+    const hold = holdPngs();
+    const { result, unmount } = renderUpload();
+    jest.mocked(track).mockClear();
+    jest.mocked(trackConfirmed).mockClear();
+
+    const running = startUpload(result, [fileOf("a.jpg", 3), fileOf("c.png", 3)]);
+    await waitFor(() => expect(result.current.progress?.completedCount).toBe(1));
+
+    act(() => {
+      window.dispatchEvent(new Event("pagehide"));
+    });
+
+    expect(trackConfirmed).toHaveBeenCalledTimes(1);
+    expect(trackConfirmed).toHaveBeenCalledWith(
+      "Photo Upload Failed",
+      { reason: "INTERRUPTED", failed_count: 2, interrupted: "page_left" },
+      null,
+      { beacon: true },
+    );
+
+    unmount();
+    hold.release();
+    await act(() => running);
+
+    const settled = jest
+      .mocked(track)
+      .mock.calls.filter(([name]) => name === "Photo Uploaded" || name === "Photo Upload Failed");
+    expect(settled).toHaveLength(0);
   });
 });
