@@ -35,7 +35,7 @@ export const LeaveUploadModal = ({ remainingCount, onStay, onLeave }: LeaveUploa
         <Description id={descriptionId}>
           지금 나가면 남은 {remainingCount}장은 올라가지 않아요.
           <br />
-          갤러리에 돌아오면 다시 올릴 수 있어요.
+          나중에 갤러리에서 다시 올릴 수 있어요.
         </Description>
         <Actions>
           <CloseAction variant="default" size="sm" onClick={onLeave}>
