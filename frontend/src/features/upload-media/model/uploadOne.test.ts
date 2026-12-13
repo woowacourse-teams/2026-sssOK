@@ -334,18 +334,44 @@ describe("uploadOne", () => {
         expect(reissueUploadUrl).not.toHaveBeenCalled();
       });
 
-      it("오프라인이 상한보다 길어지면 연결을 기다리다 실패로 끝낸다", async () => {
+      it("오프라인으로 기다린 시간은 상한에 들지 않는다 — 상한보다 오래 끊겼어도 돌아오면 이어서 올린다", async () => {
+        // 화면을 잠갔다가 한참 뒤 연결된 곳에서 돌아온 경우다. 마감이 지났다고 바로 실패시키면 안 된다.
         const issued = await issueOne("해변.jpg");
         const puts = dropPutsFirst(1);
         setOnline(false);
 
-        const result = await run(issued);
+        const pending = run(issued);
+        await new Promise((resolve) => setTimeout(resolve, 250));
+        expect(puts.count).toBe(1);
 
-        expect(result).toEqual({
+        setOnline(true);
+        window.dispatchEvent(new Event("online"));
+
+        await expect(pending).resolves.toEqual({ ok: true, mediaId: issued.mediaId });
+        expect(puts.count).toBe(2);
+      });
+
+      it("돌아온 뒤에도 계속 안 되면 그때부터 상한을 다시 재서 실패로 끝낸다", async () => {
+        const issued = await issueOne("해변.jpg");
+        const puts = dropPutsFirst(Number.POSITIVE_INFINITY);
+        const config = jest.requireMock<{ CONNECTION_RETRY_BASE_MS: number }>("../config");
+        config.CONNECTION_RETRY_BASE_MS = 20;
+        setOnline(false);
+
+        const pending = run(issued).finally(() => {
+          config.CONNECTION_RETRY_BASE_MS = 0;
+        });
+        await new Promise((resolve) => setTimeout(resolve, 250));
+        setOnline(true);
+        window.dispatchEvent(new Event("online"));
+
+        await expect(pending).resolves.toEqual({
           ok: false,
           failure: expect.objectContaining({ code: "UPLOAD_FAILED" }),
         });
-        expect(puts.count).toBe(1);
+        // 오프라인 동안 쏜 1번 뒤로, 돌아와서 다시 여러 번 시도한 끝에 멈췄다.
+        expect(puts.count).toBeGreaterThan(2);
+        expect(reissueUploadUrl).not.toHaveBeenCalled();
       });
 
       it("상한 안에 연결이 돌아오면 그대로 이어서 올린다", async () => {

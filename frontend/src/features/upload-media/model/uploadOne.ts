@@ -58,7 +58,8 @@ const isReissueConnectionProblem = (error: unknown): boolean =>
  * 연결 문제(끊김·멈춤)는 이 횟수를 깎지 않는다. 재발급도 하지 않고, 연결이 돌아오길 기다렸다가
  * 같은 URL 로 다시 보낸다. 끊긴 순간 재발급까지 몽땅 실패하고 포기하던 문제 때문이다.
  * 기다리는 동안 URL 이 만료되면 다음 PUT 이 403 으로 오고, 그때 서버 거절 경로로 재발급받는다.
- * 다만 연결 문제가 `CONNECTION_GIVE_UP_MS` 넘게 이어지면 실패로 끝낸다.
+ * 다만 온라인인데 연결 문제가 `CONNECTION_GIVE_UP_MS` 넘게 이어지면 실패로 끝낸다.
+ * 오프라인으로 기다린 시간은 여기에 들지 않는다.
  *
  * 던지지 않는다. 성공도 실패도 값으로 돌려준다 — 한 장이 깨져도 나머지 파일이 계속돼야 한다.
  */
@@ -83,6 +84,7 @@ export const uploadOne = async ({
   const aborted = (): UploadOneResult => failWith("UPLOAD_ABORTED", "업로드를 취소했어요.");
 
   // 연결 문제가 몇 번 이어졌는지(대기를 늘리는 데 쓴다)와, 처음 생긴 시각(상한을 재는 데 쓴다).
+  // 오프라인에서 돌아오면 둘 다 처음부터 다시 센다.
   let connectionFailures = 0;
   let connectionTroubleSince: number | undefined;
   let attempt = 0;
@@ -116,6 +118,12 @@ export const uploadOne = async ({
       });
 
       return failWith("UPLOAD_FAILED", "연결이 오래 끊겨 올리지 못했어요. 다시 시도해 주세요.");
+    }
+
+    // 오프라인이었다가 돌아왔다. 기다린 시간은 상한에 넣지 않고, 백오프도 처음부터 다시 한다.
+    if (waited === "reconnected") {
+      resetConnectionTrouble();
+      return undefined;
     }
 
     connectionFailures += 1;
