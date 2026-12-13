@@ -372,3 +372,28 @@ it.each([false, true])(
     expect(onError).not.toHaveBeenCalled();
   },
 );
+
+it("여러 번 나눠 등록돼도 Photo Uploaded 는 업로드 한 번에 한 번만 남긴다 (#946)", async () => {
+  await enterRoom();
+  const registerRequests = { count: 0 };
+  server.events.on("request:start", ({ request }) => {
+    if (request.method === "POST" && new URL(request.url).pathname.endsWith("/media")) {
+      registerRequests.count += 1;
+    }
+  });
+  const onSettled = jest.fn();
+  const { result } = renderUpload({ onSettled });
+  jest.mocked(track).mockClear();
+
+  await act(async () => {
+    await result.current.start(
+      Array.from({ length: 12 }, (_, index) => fileOf(`사진${index}.jpg`, 3)),
+    );
+  });
+
+  expect(registerRequests.count).toBeGreaterThan(1);
+  const uploaded = jest.mocked(track).mock.calls.filter(([name]) => name === "Photo Uploaded");
+  expect(uploaded).toHaveLength(1);
+  expect(uploaded[0][1]).toMatchObject({ photo_count: 12 });
+  expect(onSettled).toHaveBeenCalledTimes(1);
+});
