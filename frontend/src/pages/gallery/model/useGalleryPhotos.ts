@@ -69,7 +69,7 @@ export const useGalleryPhotos = ({
       .filter((slot) => serverMediaIds.has(slot.mediaId))
       .map((slot) => slot.mediaId);
   }, [photosQuery.data?.items, uploadSlots]);
-  /** 썸네일이 없어 갤러리에 안 그려진 처리 중 사진까지 본다. */
+  /** 미리보기 자리에 가려져 목록에 안 잡힌 서버 상태까지 보도록 서버 목록 원본을 함께 본다. */
   const isProcessingPhotos = useMemo(
     () =>
       hasProcessingPhotos([

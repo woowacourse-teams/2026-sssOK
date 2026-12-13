@@ -89,7 +89,7 @@ describe("GalleryMediaCard", () => {
     expect(screen.queryByRole("button", { name: /좋아요/ })).not.toBeInTheDocument();
   });
 
-  it("처리 중 사진은 media.created의 displayUrl로 표시한다", () => {
+  it("처리 중 사진은 원본 displayUrl 을 받지 않고 로딩 칸으로 표시한다", () => {
     const processingItem: GalleryItem = {
       type: "server",
       mediaId: media.mediaId,
@@ -114,10 +114,76 @@ describe("GalleryMediaCard", () => {
       />,
     );
 
+    expect(screen.getByLabelText("미디어 미리보기 생성 중")).toHaveTextContent("준비 중");
+    expect(screen.queryByRole("img", { name: media.fileName })).not.toBeInTheDocument();
+  });
+
+  it("처리 중이던 카드는 썸네일을 미리 받은 뒤 같은 카드에서 이미지로 바뀐다", () => {
+    const originalImage = globalThis.Image;
+    const thumbnailImage: { onload: (() => void) | null; src: string } = {
+      onload: null,
+      src: "",
+    };
+
+    class MockImage {
+      get src() {
+        return thumbnailImage.src;
+      }
+
+      set src(value: string) {
+        thumbnailImage.src = value;
+      }
+
+      get onload() {
+        return thumbnailImage.onload;
+      }
+
+      set onload(handler: (() => void) | null) {
+        thumbnailImage.onload = handler;
+      }
+    }
+
+    Object.defineProperty(globalThis, "Image", { configurable: true, value: MockImage });
+
+    const processingItem: GalleryItem = {
+      ...serverItem,
+      media: { ...media, thumbnailUrl: null, width: null, height: null, status: "PROCESSING" },
+    };
+    const { rerender, container } = render(
+      <GalleryMediaCard
+        item={processingItem}
+        roomId={1}
+        userId={1}
+        token="token"
+        isSelected={false}
+        onToggle={jest.fn()}
+      />,
+    );
+    const card = container.querySelector('[data-media-id="1"]');
+
+    rerender(
+      <GalleryMediaCard
+        item={serverItem}
+        roomId={1}
+        userId={1}
+        token="token"
+        isSelected={false}
+        onToggle={jest.fn()}
+      />,
+    );
+
+    expect(thumbnailImage.src).toBe(media.thumbnailUrl);
+    expect(screen.getByLabelText("미디어 미리보기 생성 중")).toBeInTheDocument();
+
+    act(() => thumbnailImage.onload?.());
+
+    expect(container.querySelector('[data-media-id="1"]')).toBe(card);
     expect(screen.getByRole("img", { name: media.fileName })).toHaveAttribute(
       "src",
-      media.displayUrl,
+      media.thumbnailUrl,
     );
+
+    Object.defineProperty(globalThis, "Image", { configurable: true, value: originalImage });
   });
 
   it("이미 썸네일을 보여 주던 카드는 URL이 갱신돼도 미리 받지 않고 src만 바꾼다", () => {

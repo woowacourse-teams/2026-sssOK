@@ -1,4 +1,4 @@
-import type { GalleryItem, MediaItem } from "@/entities/media";
+import type { GalleryItem, Media, MediaItem } from "@/entities/media";
 import {
   countItemsByFolder,
   filterGalleryItems,
@@ -30,6 +30,15 @@ const photo = (
   uploadedAt: "2026-09-28T00:00:00Z",
   likeCount,
   likedByMe,
+});
+
+/** 등록 직후 워커가 썸네일을 만들기 전의 서버 사진. displayUrl 은 원본이다. */
+const processingPhoto = (mediaId: number, folderIds: number[], likeCount = 0): Media => ({
+  ...photo(mediaId, folderIds, 1, likeCount),
+  thumbnailUrl: null,
+  width: null,
+  height: null,
+  status: "PROCESSING",
 });
 
 const preview = (mediaId: number, folderIds: number[]): GalleryItem => ({
@@ -164,5 +173,60 @@ describe("갤러리 목록에서 파생하는 개수", () => {
 
     expect(items).toHaveLength(1);
     expect(countItemsByFolder(items).get(10)).toBe(1);
+  });
+});
+
+describe("썸네일 처리 중인 사진", () => {
+  it("미리보기가 없어도 로딩 칸으로 목록에 넣는다", () => {
+    const items = mergeGalleryItems([photo(1, []), processingPhoto(2, [])], []);
+
+    expect(items).toEqual([
+      expect.objectContaining({ type: "server", mediaId: 1 }),
+      expect.objectContaining({
+        type: "server",
+        mediaId: 2,
+        media: expect.objectContaining({ status: "PROCESSING", thumbnailUrl: null }),
+      }),
+    ]);
+  });
+
+  it("전체와 폴더 사진 개수에 포함한다", () => {
+    const items = mergeGalleryItems([photo(1, [10]), processingPhoto(2, [10, 20])], []);
+
+    expect(items).toHaveLength(2);
+    expect(countItemsByFolder(items)).toEqual(
+      new Map([
+        [10, 2],
+        [20, 1],
+      ]),
+    );
+  });
+
+  it("업로드 전(RESERVED)이거나 실패한 사진은 썸네일이 없으면 넣지 않는다", () => {
+    const reserved: Media = { ...processingPhoto(1, []), status: "RESERVED", displayUrl: null };
+    const failed: Media = { ...processingPhoto(2, []), status: "FAILED", displayUrl: null };
+
+    expect(mergeGalleryItems([reserved, failed], [])).toHaveLength(0);
+  });
+
+  it("썸네일이 생겨도 업로드 순·인기순에서 칸 위치가 바뀌지 않는다", () => {
+    const before = mergeGalleryItems(
+      [photo(3, [], 1, 1), processingPhoto(2, []), photo(1, [])],
+      [],
+    );
+    const after = mergeGalleryItems([photo(3, [], 1, 1), photo(2, []), photo(1, [])], []);
+
+    for (const sort of ["upload", "popular"] as const) {
+      expect(sortGalleryItems(before, sort).map((item) => item.mediaId)).toEqual(
+        sortGalleryItems(after, sort).map((item) => item.mediaId),
+      );
+    }
+    expect(sortGalleryItems(after, "upload").map((item) => item.mediaId)).toEqual([3, 2, 1]);
+  });
+
+  it("내 기기 미리보기가 있으면 처리 중에는 미리보기를 그대로 쓴다", () => {
+    expect(mergeGalleryItems([processingPhoto(1, [20])], [preview(1, [])])).toEqual([
+      { ...preview(1, []), folderIds: [20] },
+    ]);
   });
 });
