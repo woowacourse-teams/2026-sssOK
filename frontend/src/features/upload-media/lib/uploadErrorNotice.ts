@@ -34,7 +34,7 @@ export const UPLOAD_FALLBACK_MESSAGE = "사진을 올리지 못했어요. 잠시
  */
 const MESSAGE_BY_CODE: Record<string, string> = {
   /** 회선이 끊겨 요청 자체가 못 나갔다. 모바일에서 제일 흔하다 */
-  NETWORK_ERROR: "네트워크가 끊겼어요. 연결을 확인하고 다시 올려 주세요.",
+  NETWORK_ERROR: "네트워크가 끊겼어요.\n연결을 확인하고 다시 올려 주세요.",
   /** 방장만 올리는 방. 방을 불러온 뒤에 정책이 바뀌면 버튼을 숨겨도 여기로 온다 */
   UPLOAD_NOT_ALLOWED: "방장만 사진을 올릴 수 있어요.",
   NOT_ROOM_MEMBER: "입장하지 않은 방이에요.",

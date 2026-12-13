@@ -13,7 +13,7 @@ describe("uploadErrorNoticeOf", () => {
       "열어둔 폴더가 사라졌어요. 폴더를 다시 골라 주세요.",
     );
     expect(messageOf(0, "NETWORK_ERROR")).toBe(
-      "네트워크가 끊겼어요. 연결을 확인하고 다시 올려 주세요.",
+      "네트워크가 끊겼어요.\n연결을 확인하고 다시 올려 주세요.",
     );
   });
 
