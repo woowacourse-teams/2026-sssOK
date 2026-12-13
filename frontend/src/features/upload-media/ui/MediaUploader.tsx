@@ -11,6 +11,7 @@ import { useUploadFailure } from "../model/useUploadFailure";
 import type { PendingMedia } from "../model/types";
 import { LeaveUploadModal } from "./LeaveUploadModal";
 import { RejectedFilesModal } from "./RejectedFilesModal";
+import { ReselectUploadModal } from "./ReselectUploadModal";
 import { UnfinishedUploadNotice } from "./UnfinishedUploadNotice";
 import { UploadButton, type UploadPicker } from "./UploadButton";
 import { UploadFailureModal } from "./UploadFailureModal";
@@ -78,6 +79,8 @@ export const MediaUploader = ({
   hideButton = false,
 }: MediaUploaderProps) => {
   const [rejected, setRejected] = useState<RejectedSelection[]>([]);
+  /** 멈춘 사진을 직접 다시 골라야 한다고 알리는 중인지 (#947) */
+  const [isReselecting, setIsReselecting] = useState(false);
   const { showToast } = useToast();
   const closeUploadToast = useRef<(() => void) | null>(null);
   const failure = useUploadFailure();
@@ -163,23 +166,22 @@ export const MediaUploader = ({
 
   /**
    * 끝내지 못한 판을 다시 올린다 (#947). 기기에 맡겨 둔 원본이 있으면 사진을 다시 고르지 않고
-   * 남은 것만 이어 올린다. 시간이 지났거나 맡기지 못했으면 사진 선택기를 연다.
+   * 남은 것만 이어 올린다. 시간이 지났거나 맡기지 못했으면, 직접 다시 골라야 한다는 것과 이미
+   * 올라간 사진은 빼야 한다는 것을 모달로 먼저 알리고 그 안에서 선택기를 연다.
    *
-   * 어느 쪽인지는 누르기 전에 정해 둔다. 원본을 꺼내 본 뒤에 선택기를 열면, 기다리는 사이에
+   * 선택기는 모달의 버튼을 누른 그 자리에서 연다. 원본을 꺼내 본 뒤처럼 기다린 다음 열면,
    * 브라우저가 "사용자가 누른 것" 으로 쳐 주지 않아 선택기가 뜨지 않는다.
    */
   const handleResume = async (): Promise<void> => {
     if (!resumable) {
-      pickerRef.current?.open();
+      setIsReselecting(true);
       return;
     }
 
     const stored = await takeFiles();
+    // 맡긴 원본을 찾지 못했다. 이어 올릴 수 없으니 다시 고르라고 알린다.
     if (stored.length === 0) {
-      closeUploadToast.current = showToast({
-        message: "맡겨 둔 사진을 찾지 못했어요. 다시 골라 주세요.",
-        tone: "error",
-      });
+      setIsReselecting(true);
       return;
     }
 
@@ -247,6 +249,17 @@ export const MediaUploader = ({
           resumable={resumable}
           onRetry={() => void handleResume()}
           onDismiss={dismissUnfinished}
+        />
+      )}
+      {isReselecting && unfinished !== null && (
+        <ReselectUploadModal
+          remainingCount={unfinished.total - unfinished.registered}
+          uploadedCount={unfinished.registered}
+          onClose={() => setIsReselecting(false)}
+          onPick={() => {
+            setIsReselecting(false);
+            pickerRef.current?.open();
+          }}
         />
       )}
       {leaveGuard.isAsking && (

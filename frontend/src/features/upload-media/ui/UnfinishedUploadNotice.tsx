@@ -24,8 +24,8 @@ export const unfinishedUploadMessageOf = (count: number): string => `${count}장
  * 끝내지 못한 업로드를 알리는 바 (#947). 진행 바가 있던 자리에 뜬다.
  *
  * 이어 올리기 시간 안이면 기기에 맡겨 둔 원본으로 남은 사진만 이어 올린다 ("이어 올리기").
- * 시간이 지났거나 원본을 맡기지 못했으면 사진 선택기를 다시 연다 ("다시 올리기") — 같은 이름을
- * 쓰면 누르기 전에는 사진을 다시 골라야 하는지 알 수 없다.
+ * 시간이 지났거나 원본을 맡기지 못했으면 사진을 직접 다시 골라야 한다 ("다시 고르기") — 같은
+ * 이름을 쓰면 누르기 전에는 사진을 다시 골라야 하는지 알 수 없다.
  */
 export const UnfinishedUploadNotice = ({
   count,
@@ -37,7 +37,7 @@ export const UnfinishedUploadNotice = ({
     <FloatingBar>
       <Message>{unfinishedUploadMessageOf(count)}</Message>
       <RetryButton type="button" onClick={onRetry}>
-        {resumable ? "이어 올리기" : "다시 올리기"}
+        {resumable ? "이어 올리기" : "다시 고르기"}
       </RetryButton>
       <DismissButton type="button" aria-label="안내 닫기" onClick={onDismiss}>
         <LuX aria-hidden="true" focusable="false" strokeWidth={1.8} />

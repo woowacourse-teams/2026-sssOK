@@ -585,7 +585,7 @@ describe("끝내지 못한 업로드 (#947)", () => {
     resetUnfinishedFilesForTest();
   });
 
-  it("갤러리에 돌아오면 남은 장수와 다시 올리기를 보여 준다", () => {
+  it("갤러리에 돌아오면 남은 장수를 보여 준다", () => {
     leftOver(30, 10);
     renderUploader();
 
@@ -610,7 +610,7 @@ describe("끝내지 못한 업로드 (#947)", () => {
     expect(await storedNames()).toEqual([]);
   });
 
-  it("맡긴 원본을 찾지 못하면 알리고, 그 뒤로는 사진을 다시 고르게 한다", async () => {
+  it("맡긴 원본을 찾지 못하면 다시 고르라고 알리고, 버튼도 다시 고르기로 바뀐다", async () => {
     const user = userEvent.setup();
     leftOver(30, 10, { filesSaved: true, lastActiveAt: Date.now() });
     renderUploader();
@@ -618,9 +618,9 @@ describe("끝내지 못한 업로드 (#947)", () => {
     await user.click(screen.getByRole("button", { name: "이어 올리기" }));
 
     expect(
-      await screen.findByText("맡겨 둔 사진을 찾지 못했어요. 다시 골라 주세요."),
+      await screen.findByRole("dialog", { name: "사진을 다시 골라 주세요" }),
     ).toBeInTheDocument();
-    expect(screen.getByRole("button", { name: "다시 올리기" })).toBeInTheDocument();
+    expect(screen.getByRole("button", { name: "다시 고르기" })).toBeInTheDocument();
   });
 
   it("10분이 지나 돌아오면 맡긴 원본을 지우고 사진을 다시 고르게 한다", async () => {
@@ -628,19 +628,53 @@ describe("끝내지 못한 업로드 (#947)", () => {
     leftOver(30, 10, { filesSaved: true, lastActiveAt: Date.now() - 10 * 60 * 1000 });
     renderUploader();
 
-    expect(screen.getByRole("button", { name: "다시 올리기" })).toBeInTheDocument();
+    expect(screen.getByRole("button", { name: "다시 고르기" })).toBeInTheDocument();
     await waitFor(async () => expect(await storedNames()).toEqual([]));
   });
 
-  it("다시 올리기는 사진 선택기를 다시 연다 — 맡긴 원본이 없다", async () => {
+  it("다시 고르기는 이미 올라간 사진을 빼라고 먼저 알리고, 사진 고르기를 누르면 선택기를 연다", async () => {
     const user = userEvent.setup();
     leftOver(30, 10);
     renderUploader();
     const click = jest.spyOn(getFileInput(), "click");
 
-    await user.click(screen.getByRole("button", { name: "다시 올리기" }));
+    await user.click(screen.getByRole("button", { name: "다시 고르기" }));
+
+    // 곧장 선택기를 열지 않는다
+    expect(click).not.toHaveBeenCalled();
+    const dialog = screen.getByRole("dialog", { name: "사진을 다시 골라 주세요" });
+    expect(dialog).toHaveTextContent("멈춘 20장은 이어 올릴 수 없어요.");
+    expect(dialog).toHaveTextContent("이미 올라간 10장은 빼고 골라 주세요.");
+
+    await user.click(screen.getByRole("button", { name: "사진 고르기" }));
 
     expect(click).toHaveBeenCalledTimes(1);
+    expect(screen.queryByRole("dialog")).not.toBeInTheDocument();
+  });
+
+  it("올라간 사진이 없으면 빼라는 말은 하지 않는다", async () => {
+    const user = userEvent.setup();
+    leftOver(30, 0);
+    renderUploader();
+
+    await user.click(screen.getByRole("button", { name: "다시 고르기" }));
+
+    const dialog = screen.getByRole("dialog", { name: "사진을 다시 골라 주세요" });
+    expect(dialog).toHaveTextContent("멈춘 30장은 이어 올릴 수 없어요.");
+    expect(dialog).not.toHaveTextContent("빼고 골라 주세요");
+  });
+
+  it("다시 고르기 모달을 닫으면 선택기를 열지 않고 안내는 남는다", async () => {
+    const user = userEvent.setup();
+    leftOver(30, 10);
+    renderUploader();
+    const click = jest.spyOn(getFileInput(), "click");
+
+    await user.click(screen.getByRole("button", { name: "다시 고르기" }));
+    await user.click(screen.getByRole("button", { name: "닫기" }));
+
+    expect(click).not.toHaveBeenCalled();
+    expect(screen.getByText("20장 업로드가 멈췄어요")).toBeInTheDocument();
   });
 
   it("다시 골라 올리기 시작하면 안내가 사라진다", async () => {
