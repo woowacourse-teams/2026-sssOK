@@ -1,14 +1,18 @@
-import { useRef, useState } from "react";
+import { type Ref, useImperativeHandle, useRef, useState } from "react";
 
 import { useToast } from "@/shared/ui/toast";
 import { uploadErrorNoticeOf } from "../lib/uploadErrorNotice";
 import type { MediaSelection, RejectedSelection } from "../model/selectMediaFiles";
 import { trackUploadSelectionRejected } from "../model/trackUpload";
 import { useMediaUpload } from "../model/useMediaUpload";
+import { useUnfinishedUpload } from "../model/useUnfinishedUpload";
+import { useUploadLeaveGuard } from "../model/useUploadLeaveGuard";
 import { useUploadFailure } from "../model/useUploadFailure";
 import type { PendingMedia } from "../model/types";
+import { LeaveUploadModal } from "./LeaveUploadModal";
 import { RejectedFilesModal } from "./RejectedFilesModal";
-import { UploadButton } from "./UploadButton";
+import { UnfinishedUploadNotice } from "./UnfinishedUploadNotice";
+import { UploadButton, type UploadPicker } from "./UploadButton";
 import { UploadFailureModal } from "./UploadFailureModal";
 import { UploadProgressBar } from "./UploadProgressBar";
 
@@ -42,6 +46,16 @@ export interface MediaUploaderProps {
    * 입장 화면이 아직 멀쩡한 방인 줄 알고 곧장 되돌려보낸다.
    */
   onLeaveRoom?: () => void;
+  /**
+   * 라우터를 거치지 않고 갤러리를 떠나는 길(랜딩으로 가는 나가기)을 업로드 중에 붙잡는 손잡이 (#947).
+   * 라우터 이동은 알아서 붙잡지만, `location` 을 바꾸는 이동은 브라우저 기본 경고밖에 못 띄운다.
+   */
+  handleRef?: Ref<MediaUploaderHandle>;
+}
+
+export interface MediaUploaderHandle {
+  /** 업로드 중이면 확인 모달을 띄우고, 나가기를 고르면 `go` 를 부른다. 아니면 곧바로 부른다. */
+  confirmLeave: (go: () => void) => void;
 }
 
 /**
@@ -60,6 +74,7 @@ export const MediaUploader = ({
   onPreviewDiscarded,
   onRegistered,
   onLeaveRoom,
+  handleRef,
   hideButton = false,
 }: MediaUploaderProps) => {
   const [rejected, setRejected] = useState<RejectedSelection[]>([]);
@@ -105,8 +120,9 @@ export const MediaUploader = ({
     onError: (error) => {
       const { message, leavesRoom } = uploadErrorNoticeOf(error);
 
-      // 입장 불가 상태는 기존 방 이탈 흐름에서 처리한다.
+      // 입장 불가 상태는 기존 방 이탈 흐름에서 처리한다. 더 머물 수 없으니 붙잡지 않는다.
       if (leavesRoom) {
+        leaveGuard.allowLeave();
         onLeaveRoom?.();
         return;
       }
@@ -114,6 +130,17 @@ export const MediaUploader = ({
       closeUploadToast.current = showToast({ message, tone: "error" });
     },
   });
+
+  const leaveGuard = useUploadLeaveGuard(upload.progress !== null);
+  useImperativeHandle(handleRef, () => ({ confirmLeave: leaveGuard.confirmLeave }), [leaveGuard]);
+  const { unfinished, dismiss: dismissUnfinished } = useUnfinishedUpload(roomId);
+  const pickerRef = useRef<UploadPicker>(null);
+  /*
+   * 진행 바·실패 모달이 떠 있거나 선택 바가 자리를 차지하면 안내는 물러난다. 다시 올리기를
+   * 고르면 새 판이 이 기록을 덮어쓰며 안내도 사라진다.
+   */
+  const showUnfinished =
+    canUpload && unfinished !== null && upload.progress === null && !failure.isOpen && !hideButton;
 
   /**
    * 올릴 수 없는 사람의 파일은 한 장도 내보내지 않는다.
@@ -167,7 +194,11 @@ export const MediaUploader = ({
         를 여기서 다시 만들게 된다.
       */}
       {canUpload && (
-        <UploadButton onSelect={handleSelect} hidden={hideButton || upload.progress !== null} />
+        <UploadButton
+          onSelect={handleSelect}
+          pickerRef={pickerRef}
+          hidden={hideButton || upload.progress !== null || showUnfinished}
+        />
       )}
       {upload.progress !== null && (
         <UploadProgressBar
@@ -175,6 +206,24 @@ export const MediaUploader = ({
           totalCount={upload.progress.totalCount}
           percent={upload.progress.percent}
           onCancel={upload.cancel}
+        />
+      )}
+      {showUnfinished && (
+        <UnfinishedUploadNotice
+          count={unfinished.total - unfinished.registered}
+          onRetry={() => pickerRef.current?.open()}
+          onDismiss={dismissUnfinished}
+        />
+      )}
+      {leaveGuard.isAsking && (
+        <LeaveUploadModal
+          remainingCount={
+            upload.progress === null
+              ? 0
+              : upload.progress.totalCount - upload.progress.completedCount
+          }
+          onStay={leaveGuard.stay}
+          onLeave={leaveGuard.leave}
         />
       )}
       {rejected.length > 0 && (

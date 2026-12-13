@@ -30,7 +30,7 @@ import {
 } from "@/features/organize-media";
 import { SearchRequestField } from "@/features/search-media";
 import { useRoomEvents } from "@/features/subscribe-room-events";
-import { MediaUploader } from "@/features/upload-media";
+import { MediaUploader, type MediaUploaderHandle } from "@/features/upload-media";
 import { ROUTES } from "@/shared/config";
 import { isAppWebView, leaveToLanding, rememberLoginReturn, track } from "@/shared/lib";
 import { useToast } from "@/shared/ui/toast";
@@ -83,8 +83,11 @@ export const GalleryContent = ({ room, accessToken, userId, nickname }: GalleryC
   const navigate = useNavigate();
   const memberSession = useMemberSessionQuery();
   // 앱은 로그인이 필수라 늘 방 목록으로, 웹 게스트는 방 목록이 없으니 랜딩으로 나간다.
+  const uploaderRef = useRef<MediaUploaderHandle>(null);
   const leaveRoom = (): void => {
     if (isAppWebView() || memberSession.data) navigate(ROUTES.rooms, { replace: true });
+    // 랜딩은 라우터 밖이라 업로드 중 이탈을 라우터가 붙잡지 못한다. 올리는 쪽에 먼저 묻는다 (#947).
+    else if (uploaderRef.current) uploaderRef.current.confirmLeave(leaveToLanding);
     else leaveToLanding();
   };
   const queryClient = useQueryClient();
@@ -455,6 +458,7 @@ export const GalleryContent = ({ room, accessToken, userId, nickname }: GalleryC
         onClick={() => setIsFeedbackOpen(true)}
       />
       <MediaUploader
+        handleRef={uploaderRef}
         roomId={room.roomId}
         token={accessToken}
         // 방장만 올리는 방의 참여자에게는 버튼을 아예 내주지 않는다. 서버가 발급에서

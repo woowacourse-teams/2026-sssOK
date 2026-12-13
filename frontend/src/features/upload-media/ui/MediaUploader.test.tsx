@@ -3,13 +3,15 @@ import { screen, waitFor } from "@testing-library/react";
 import { render } from "../../../../test/renderWithToast";
 import userEvent from "@testing-library/user-event";
 import { http, HttpResponse } from "msw";
+import { createContext, type ReactNode, useContext, useRef, useState } from "react";
+import { createMemoryRouter, Link, RouterProvider } from "react-router-dom";
 
 import { MOCK_ROOM_CODES, MOCK_ROOM_ID } from "@/mocks/handlers/room";
 import { MOCK_R2_BASE_URL } from "@/mocks/handlers/upload";
 import { server } from "@/mocks/server";
 import { API_BASE_URL } from "@/shared/config";
 import { MAX_IMAGE_BYTES } from "../lib/mediaFileRules";
-import { MediaUploader } from "./MediaUploader";
+import { MediaUploader, type MediaUploaderHandle } from "./MediaUploader";
 import { UPLOAD_BUTTON_LABEL } from "./UploadButton";
 
 // 백오프를 실제로 기다리면 실패 한 건마다 2초씩 잡아먹는다. 기다림 자체는 따로 확인한다.
@@ -28,6 +30,21 @@ const enterRoom = (): Promise<Response> =>
     headers: { Authorization: `Bearer ${TOKEN}` },
   });
 
+/**
+ * 업로드 중 이탈을 라우터에서 막으므로(#947) 데이터 라우터 안에서 그린다.
+ * `rerender` 로 넘긴 새 요소가 라우터를 다시 만들지 않고 그대로 들어가도록 문맥으로 흘린다.
+ */
+const RoutedChildren = createContext<ReactNode>(null);
+const Slot = () => <>{useContext(RoutedChildren)}</>;
+const RouterWrapper = ({ children }: { children: ReactNode }) => {
+  const [router] = useState(() => createMemoryRouter([{ path: "*", element: <Slot /> }]));
+  return (
+    <RoutedChildren.Provider value={children}>
+      <RouterProvider router={router} />
+    </RoutedChildren.Provider>
+  );
+};
+
 const renderUploader = (
   props: {
     onRegistered?: () => void;
@@ -36,7 +53,9 @@ const renderUploader = (
     canUpload?: boolean;
   } = {},
 ): RenderResult<typeof import("@testing-library/dom/types/queries"), HTMLElement, HTMLElement> =>
-  render(<MediaUploader roomId={MOCK_ROOM_ID} token={TOKEN} canUpload {...props} />);
+  render(<MediaUploader roomId={MOCK_ROOM_ID} token={TOKEN} canUpload {...props} />, {
+    wrapper: RouterWrapper,
+  });
 
 /** 발급을 배치 전체 실패로 답하게 한다. 방·권한·회선 문제가 전부 이 모양으로 온다. */
 const failIssueWith = (status: number, code: string, message: string): void =>
@@ -521,4 +540,253 @@ it("새 업로드를 시작하면 이전 업로드 오류 안내를 닫는다", 
   expect(screen.getByRole("progressbar")).toBeInTheDocument();
   release();
   expect(await screen.findByRole("alert")).toBeInTheDocument();
+});
+
+describe("끝내지 못한 업로드 (#947)", () => {
+  const leftOver = (total: number, registered: number): void =>
+    localStorage.setItem(
+      `sssok:unfinished-upload:${MOCK_ROOM_ID}`,
+      JSON.stringify({
+        runKey: "이전 페이지",
+        total,
+        registered,
+        startedAt: 0,
+        reported: true,
+        room: null,
+      }),
+    );
+
+  afterEach(() => localStorage.clear());
+
+  it("갤러리에 돌아오면 남은 장수와 다시 올리기를 보여 준다", () => {
+    leftOver(30, 10);
+    renderUploader();
+
+    expect(screen.getByText("20장 업로드가 멈췄어요")).toBeInTheDocument();
+    // 안내가 올리기 버튼 자리를 대신한다
+    expect(screen.queryByRole("button", { name: UPLOAD_BUTTON_LABEL })).not.toBeInTheDocument();
+  });
+
+  it("다시 올리기는 사진 선택기를 다시 연다 — 골랐던 파일은 화면을 벗어나며 사라졌다", async () => {
+    const user = userEvent.setup();
+    leftOver(30, 10);
+    renderUploader();
+    const click = jest.spyOn(getFileInput(), "click");
+
+    await user.click(screen.getByRole("button", { name: "다시 올리기" }));
+
+    expect(click).toHaveBeenCalledTimes(1);
+  });
+
+  it("다시 골라 올리기 시작하면 안내가 사라진다", async () => {
+    await enterRoom();
+    const user = userEvent.setup();
+    leftOver(30, 10);
+    renderUploader();
+
+    await user.upload(getFileInput(), fileOf("a.jpg"));
+    await settled();
+
+    expect(screen.queryByText(/업로드가 멈췄어요/)).not.toBeInTheDocument();
+    expect(getUploadButton()).toBeInTheDocument();
+  });
+
+  it("닫으면 다시 뜨지 않는다", async () => {
+    const user = userEvent.setup();
+    leftOver(30, 10);
+    const { unmount } = renderUploader();
+
+    await user.click(screen.getByRole("button", { name: "안내 닫기" }));
+    expect(screen.queryByText("20장 업로드가 멈췄어요")).not.toBeInTheDocument();
+    expect(getUploadButton()).toBeInTheDocument();
+
+    unmount();
+    renderUploader();
+    expect(screen.queryByText("20장 업로드가 멈췄어요")).not.toBeInTheDocument();
+  });
+
+  it("올릴 수 없는 사람에게는 안내하지 않는다", () => {
+    leftOver(30, 10);
+    renderUploader({ canUpload: false });
+
+    expect(screen.queryByText("20장 업로드가 멈췄어요")).not.toBeInTheDocument();
+  });
+
+  it("선택 바가 자리를 차지하면 물러난다", () => {
+    leftOver(30, 10);
+    renderUploader({ hideButton: true });
+
+    expect(screen.queryByText("20장 업로드가 멈췄어요")).not.toBeInTheDocument();
+  });
+});
+
+describe("업로드 중 화면 벗어나기 (#947)", () => {
+  /** 갤러리 밖으로 나가는 길을 하나 둔 라우터에서 그린다. */
+  const renderWithExit = (): void => {
+    const router = createMemoryRouter([
+      {
+        path: "/gallery",
+        element: (
+          <>
+            <MediaUploader roomId={MOCK_ROOM_ID} token={TOKEN} canUpload />
+            <Link to="/rooms">내 방 목록</Link>
+            <Link to="/gallery?media=1">사진 열기</Link>
+          </>
+        ),
+      },
+      { path: "/rooms", element: <h1>방 목록 화면</h1> },
+    ]);
+    router.navigate("/gallery");
+    render(<RouterProvider router={router} />);
+  };
+
+  afterEach(() => localStorage.clear());
+
+  it("나가려 하면 남은 장수를 말하며 붙잡고, 계속 올리기를 고르면 머문다", async () => {
+    await enterRoom();
+    const user = userEvent.setup();
+    const release = holdUploads();
+    renderWithExit();
+
+    try {
+      await user.upload(getFileInput(), [fileOf("a.jpg"), fileOf("b.jpg")]);
+      expect(await screen.findByRole("progressbar")).toBeInTheDocument();
+
+      await user.click(screen.getByRole("link", { name: "내 방 목록" }));
+      expect(
+        screen.getByRole("heading", { name: "아직 사진을 올리는 중이에요" }),
+      ).toBeInTheDocument();
+      expect(screen.getByText(/남은 2장은 올라가지 않아요/)).toBeInTheDocument();
+
+      await user.click(screen.getByRole("button", { name: "계속 올리기" }));
+      expect(screen.queryByText("방 목록 화면")).not.toBeInTheDocument();
+      expect(screen.getByRole("progressbar")).toBeInTheDocument();
+    } finally {
+      release();
+    }
+    await settled();
+  });
+
+  it("나가기를 고르면 떠나고, 못 올린 장수를 기억해 둔다", async () => {
+    await enterRoom();
+    const user = userEvent.setup();
+    const release = holdUploads();
+    renderWithExit();
+
+    await user.upload(getFileInput(), [fileOf("a.jpg"), fileOf("b.jpg")]);
+    expect(await screen.findByRole("progressbar")).toBeInTheDocument();
+    await user.click(screen.getByRole("link", { name: "내 방 목록" }));
+    await user.click(screen.getByRole("button", { name: "나가기" }));
+    release();
+
+    expect(await screen.findByText("방 목록 화면")).toBeInTheDocument();
+    await waitFor(() =>
+      expect(
+        JSON.parse(localStorage.getItem(`sssok:unfinished-upload:${MOCK_ROOM_ID}`) ?? "null"),
+      ).toMatchObject({ total: 2, registered: 0 }),
+    );
+  });
+
+  it("갤러리 안에서 주소만 바뀌는 이동은 붙잡지 않는다", async () => {
+    await enterRoom();
+    const user = userEvent.setup();
+    const release = holdUploads();
+    renderWithExit();
+
+    try {
+      await user.upload(getFileInput(), fileOf("a.jpg"));
+      expect(await screen.findByRole("progressbar")).toBeInTheDocument();
+      await user.click(screen.getByRole("link", { name: "사진 열기" }));
+
+      expect(
+        screen.queryByRole("heading", { name: "아직 사진을 올리는 중이에요" }),
+      ).not.toBeInTheDocument();
+    } finally {
+      release();
+    }
+    await settled();
+  });
+
+  it("탭을 닫거나 새로고침하려 하면 브라우저 경고를 띄운다", async () => {
+    await enterRoom();
+    const user = userEvent.setup();
+    const release = holdUploads();
+    renderWithExit();
+
+    try {
+      await user.upload(getFileInput(), fileOf("a.jpg"));
+      expect(await screen.findByRole("progressbar")).toBeInTheDocument();
+      const event = new Event("beforeunload", { cancelable: true });
+      window.dispatchEvent(event);
+
+      expect(event.defaultPrevented).toBe(true);
+    } finally {
+      release();
+    }
+    await settled();
+
+    const after = new Event("beforeunload", { cancelable: true });
+    window.dispatchEvent(after);
+    expect(after.defaultPrevented).toBe(false);
+  });
+});
+
+describe("라우터 밖으로 나가는 길 (#947)", () => {
+  /** 게스트의 나가기처럼 `location` 을 바꾸는 이동. 라우터가 붙잡지 못해 손잡이로 묻는다. */
+  const renderWithHandle = (go: () => void): void => {
+    const Gallery = () => {
+      const handle = useRef<MediaUploaderHandle>(null);
+      return (
+        <>
+          <MediaUploader roomId={MOCK_ROOM_ID} token={TOKEN} canUpload handleRef={handle} />
+          <button type="button" onClick={() => handle.current?.confirmLeave(go)}>
+            홈으로
+          </button>
+        </>
+      );
+    };
+    render(<Gallery />, { wrapper: RouterWrapper });
+  };
+
+  afterEach(() => localStorage.clear());
+
+  it("올리는 중이 아니면 묻지 않고 곧바로 나간다", async () => {
+    const user = userEvent.setup();
+    const go = jest.fn();
+    renderWithHandle(go);
+
+    await user.click(screen.getByRole("button", { name: "홈으로" }));
+
+    expect(go).toHaveBeenCalledTimes(1);
+  });
+
+  it("올리는 중이면 묻고, 나가기를 고를 때만 나간다", async () => {
+    await enterRoom();
+    const user = userEvent.setup();
+    const go = jest.fn();
+    const release = holdUploads();
+    renderWithHandle(go);
+
+    try {
+      await user.upload(getFileInput(), fileOf("a.jpg"));
+      expect(await screen.findByRole("progressbar")).toBeInTheDocument();
+
+      await user.click(screen.getByRole("button", { name: "홈으로" }));
+      expect(go).not.toHaveBeenCalled();
+      await user.click(screen.getByRole("button", { name: "계속 올리기" }));
+      expect(go).not.toHaveBeenCalled();
+
+      await user.click(screen.getByRole("button", { name: "홈으로" }));
+      await user.click(screen.getByRole("button", { name: "나가기" }));
+      expect(go).toHaveBeenCalledTimes(1);
+
+      // 이미 나가기로 했다. 브라우저가 한 번 더 묻지 않는다.
+      const unload = new Event("beforeunload", { cancelable: true });
+      window.dispatchEvent(unload);
+      expect(unload.defaultPrevented).toBe(false);
+    } finally {
+      release();
+    }
+    await settled();
+  });
 });
