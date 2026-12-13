@@ -188,9 +188,15 @@ sequenceDiagram
 | 그것도 못 보냈다 (앱 강제 종료 등) | 다음에 그 방 갤러리에 왔을 때 기록을 보고           | `interrupted: "found_later"` |
 
 한 판의 결말은 기록의 `reported` 로 한 번만 남긴다. 등록 장수가 1 이상이면 `Photo Uploaded`,
-아니면 `Photo Upload Failed`(`reason: INTERRUPTED`)로 `trackUpload` 와 같은 기준을 쓴다. 끊긴 판은
-포맷을 알 수 없어 `unknown` 으로 세고, `found_later` 는 끝난 시각을 몰라 `duration_ms` 가 0 이다 —
-업로드 시간을 볼 때는 `interrupted` 가 있는 이벤트를 빼고 본다.
+아니면 `Photo Upload Failed`(`reason: INTERRUPTED`)로 `trackUpload` 와 같은 기준을 쓴다.
+
+판이 끝나지 않으면 올라간 사진 목록이 남지 않는다. 그래서 등록 묶음이 통과할 때마다 그 사진들의
+포맷을 기록의 `formatCounts` 에 더해 두고, 끊긴 판의 `uploaded_format_counts` 를 거기서 센다.
+포맷 칸이 생기기 전에 남은 기록처럼 적어 두지 못한 장수만 `unknown` 으로 센다. 다만 서버가 "이미
+올라가 있다" 고 답한 사진은 `trackUpload` 가 `unknown` 으로 세는 것과 달리 원본 파일로 포맷을 센다.
+
+`found_later` 는 끝난 시각을 몰라 `duration_ms` 가 0 이다 — 업로드 시간을 볼 때는 `interrupted` 가
+있는 이벤트를 빼고 본다.
 
 ---
 
