@@ -23,3 +23,17 @@ export const MAX_AUTO_RETRY = 2;
  * 길이는 `MAX_AUTO_RETRY` 와 같아야 한다.
  */
 export const RETRY_BACKOFF_MS = [500, 1500];
+
+/**
+ * 완료 등록을 몇 장씩 묶어 보낼지
+ *
+ * 등록이 끝나야 다른 기기에 사진이 보인다. 전부 다 올린 뒤 한 번에 등록하면 30장에서
+ * 첫 사진이 뜨기까지 약 24초가 걸렸다. 너무 잘게 나누면 등록 요청과 방 알림이 장수만큼 늘어난다.
+ */
+export const REGISTER_BATCH_SIZE = 5;
+
+/**
+ * 묶음이 다 차지 않아도 이 시간(ms)이 지나면 등록한다.
+ * 큰 사진·영상이 섞여 5장이 차기까지 오래 걸려도 먼저 올라간 사진이 기다리지 않게 한다.
+ */
+export const REGISTER_BATCH_INTERVAL_MS = 2_000;
