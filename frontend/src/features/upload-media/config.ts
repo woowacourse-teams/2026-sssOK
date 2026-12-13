@@ -23,3 +23,10 @@ export const MAX_AUTO_RETRY = 2;
  * 길이는 `MAX_AUTO_RETRY` 와 같아야 한다.
  */
 export const RETRY_BACKOFF_MS = [500, 1500];
+
+/**
+ * 전송 진행(`xhr.upload` 의 `progress`)이 이만큼 한 번도 없으면 멈춘 것으로 보고 요청을 끊는다.
+ * 전체 시간 제한은 두지 않는다 — 느린 회선에서 큰 영상이 조금씩이라도 올라가면 그대로 둔다.
+ */
+export const STALL_TIMEOUT_MS = 30_000;
+

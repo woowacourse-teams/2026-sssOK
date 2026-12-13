@@ -88,7 +88,7 @@ export const uploadOne = async ({
         operation: "upload.put_file",
         method: "PUT",
         route: "storage_presigned_url",
-        status: sent.status,
+        status: sent.type === "failure" ? sent.status : 0,
         code: "UPLOAD_FAILED",
       });
       break;
