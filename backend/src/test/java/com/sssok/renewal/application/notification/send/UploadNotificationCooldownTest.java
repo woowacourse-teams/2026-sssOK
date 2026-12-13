@@ -42,6 +42,27 @@ class UploadNotificationCooldownTest {
         assertThat(cooldown.tryAcquire(1L, 10L)).isFalse();
     }
 
+    @Test
+    void 등록이_이어지는_동안은_처음_알림부터_정해진_시간이_지나도_다시_통과하지_않는다() {
+        assertThat(cooldown.tryAcquire(1L, 10L)).isTrue();
+
+        elapse(COOLDOWN.minusMinutes(1));
+        assertThat(cooldown.tryAcquire(1L, 10L)).isFalse();
+        elapse(COOLDOWN.minusMinutes(1));
+        assertThat(cooldown.tryAcquire(1L, 10L)).isFalse();
+    }
+
+    @Test
+    void 마지막_등록부터_정해진_시간이_지나면_다시_통과한다() {
+        assertThat(cooldown.tryAcquire(1L, 10L)).isTrue();
+        elapse(COOLDOWN.minusMinutes(1));
+        assertThat(cooldown.tryAcquire(1L, 10L)).isFalse();
+
+        elapse(COOLDOWN);
+
+        assertThat(cooldown.tryAcquire(1L, 10L)).isTrue();
+    }
+
     private void elapse(Duration duration) {
         nanos.addAndGet(duration.toNanos());
     }
