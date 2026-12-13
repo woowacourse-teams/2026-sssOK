@@ -1,7 +1,19 @@
 import { useEffect, useState } from "react";
 import type { GalleryItem } from "@/entities/media";
 import { isVideoItem } from "../lib/isVideoItem";
-import { ViewerPhoto, ViewerVideoPlayer } from "./ViewerMedia.styles";
+import {
+  ViewerPhoto,
+  ViewerPreparing,
+  ViewerPreparingSpinner,
+  ViewerVideoPlayer,
+} from "./ViewerMedia.styles";
+
+/**
+ * 썸네일을 만드는 중인 서버 사진. 이때 displayUrl 은 원본(장당 수 MB)이라 띄우지 않고
+ * 준비 중임을 보여 준다. 썸네일이 오면 목록 재조회로 item 이 바뀌어 사진을 그린다.
+ */
+const isPreparingPhoto = (item: GalleryItem): boolean =>
+  item.type === "server" && item.media.status === "PROCESSING" && !item.media.thumbnailUrl?.trim();
 
 export const ViewerMedia = ({ item, active = true }: { item: GalleryItem; active?: boolean }) => {
   if (!isVideoItem(item)) return <ViewerImage item={item} />;
@@ -20,7 +32,9 @@ const ViewerImage = ({ item }: { item: GalleryItem }) => {
     item.type === "local" ? URL.createObjectURL(item.file) : null,
   );
   const [serverUrl, setServerUrl] = useState(() =>
-    item.type === "local" ? "" : (item.media.thumbnailUrl ?? item.media.displayUrl ?? ""),
+    item.type === "local" || isPreparingPhoto(item)
+      ? ""
+      : (item.media.thumbnailUrl ?? item.media.displayUrl ?? ""),
   );
   const [isVisible, setIsVisible] = useState(true);
   const fileName = item.type === "local" ? item.file.name : item.media.fileName;
@@ -31,8 +45,12 @@ const ViewerImage = ({ item }: { item: GalleryItem }) => {
     };
   }, [localUrl]);
 
+  const isPreparing = isPreparingPhoto(item);
+  // 준비 중이던 사진에 썸네일이 오면 큰 사진을 받는 동안 썸네일부터 보여 준다.
+  const fallbackThumbnailUrl = item.type === "server" ? item.media.thumbnailUrl : null;
+
   useEffect(() => {
-    if (item.type !== "server") return;
+    if (item.type !== "server" || isPreparingPhoto(item)) return;
 
     const displayUrl = item.media.displayUrl;
     if (displayUrl === null) return;
@@ -49,9 +67,18 @@ const ViewerImage = ({ item }: { item: GalleryItem }) => {
     };
   }, [item]);
 
+  if (isPreparing) {
+    return (
+      <ViewerPreparing role="status">
+        <ViewerPreparingSpinner aria-hidden="true" />
+        사진을 준비하고 있어요
+      </ViewerPreparing>
+    );
+  }
+
   return (
     <ViewerPhoto
-      src={(localUrl ?? serverUrl) || undefined}
+      src={(localUrl ?? (serverUrl || fallbackThumbnailUrl)) || undefined}
       alt={fileName}
       draggable={false}
       $visible={isVisible}
