@@ -10,10 +10,10 @@ describe("uploadErrorNoticeOf", () => {
     expect(messageOf(403, "UPLOAD_NOT_ALLOWED")).toBe("방장만 사진을 올릴 수 있어요.");
     expect(messageOf(403, "NOT_ROOM_MEMBER")).toBe("입장하지 않은 방이에요.");
     expect(messageOf(404, "FOLDER_NOT_FOUND")).toBe(
-      "열어둔 폴더가 사라졌어요. 폴더를 다시 골라 주세요.",
+      "열어둔 폴더가 사라졌어요.\n폴더를 다시 골라 주세요.",
     );
     expect(messageOf(0, "NETWORK_ERROR")).toBe(
-      "네트워크가 끊겼어요. 연결을 확인하고 다시 올려 주세요.",
+      "네트워크가 끊겼어요.\n연결을 확인하고 다시 올려 주세요.",
     );
   });
 
