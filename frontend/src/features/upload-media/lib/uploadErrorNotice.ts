@@ -21,7 +21,7 @@ export interface UploadErrorNotice {
  * 서버 문장으로 대신하지 않는다 — 개발자용 서식이 그대로 실려 있어서
  * ("존재하지 않는 폴더입니다: 31") 사용자에게 내부 번호가 새어나간다.
  */
-export const UPLOAD_FALLBACK_MESSAGE = "사진을 올리지 못했어요. 잠시 후 다시 시도해 주세요.";
+export const UPLOAD_FALLBACK_MESSAGE = "사진을 올리지 못했어요.\n잠시 후 다시 시도해 주세요.";
 
 /**
  * 사유를 아는 것만 우리 말로 적는다 (`GalleryPage` · `RoomEntryPage` 와 같은 방식이다).
@@ -34,14 +34,14 @@ export const UPLOAD_FALLBACK_MESSAGE = "사진을 올리지 못했어요. 잠시
  */
 const MESSAGE_BY_CODE: Record<string, string> = {
   /** 회선이 끊겨 요청 자체가 못 나갔다. 모바일에서 제일 흔하다 */
-  NETWORK_ERROR: "네트워크가 끊겼어요. 연결을 확인하고 다시 올려 주세요.",
+  NETWORK_ERROR: "네트워크가 끊겼어요.\n연결을 확인하고 다시 올려 주세요.",
   /** 방장만 올리는 방. 방을 불러온 뒤에 정책이 바뀌면 버튼을 숨겨도 여기로 온다 */
   UPLOAD_NOT_ALLOWED: "방장만 사진을 올릴 수 있어요.",
   NOT_ROOM_MEMBER: "입장하지 않은 방이에요.",
   /** 남이 예약한 mediaId 가 섞였다. 사용자가 만들 수 있는 상황이 아니다 */
-  MEDIA_FORBIDDEN: "사진을 올리지 못했어요. 처음부터 다시 올려 주세요.",
+  MEDIA_FORBIDDEN: "사진을 올리지 못했어요.\n처음부터 다시 올려 주세요.",
   /** 열어둔 폴더가 그 사이에 지워졌다. 폴더만 다시 고르면 된다 */
-  FOLDER_NOT_FOUND: "열어둔 폴더가 사라졌어요. 폴더를 다시 골라 주세요.",
+  FOLDER_NOT_FOUND: "열어둔 폴더가 사라졌어요.\n폴더를 다시 골라 주세요.",
 };
 
 export const uploadErrorNoticeOf = (error: unknown): UploadErrorNotice => {
