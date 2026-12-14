@@ -1,8 +1,13 @@
 import type { MediaItem, MediaList } from "./types";
 import {
+  PROCESSING_FAST_WINDOW_MS,
   PROCESSING_REFRESH_INTERVAL_MS,
+  PROCESSING_SLOW_REFRESH_INTERVAL_MS,
+  PROCESSING_SLOW_WINDOW_MS,
   photosRefetchInterval,
+  processingMediaIds,
   shouldRefetchOnFocus,
+  trackNewestProcessingSince,
   untilThumbnailsExpire,
 } from "./usePhotosQuery";
 
@@ -86,5 +91,64 @@ describe("photosRefetchInterval", () => {
     const withThumbnail = { ...processing, thumbnailUrl: "/thumbnail.jpg" } as MediaItem;
 
     expect(photosRefetchInterval({ items: [withThumbnail] }, NOW)).toBe(false);
+  });
+});
+
+describe("처리가 길어질 때 재조회 간격", () => {
+  const list = listOf("2026-09-25T13:00:00Z");
+
+  it("처음 30초는 4초, 2분까지는 15초로 부른다", () => {
+    expect(photosRefetchInterval(list, NOW, NOW)).toBe(PROCESSING_REFRESH_INTERVAL_MS);
+    expect(photosRefetchInterval(list, NOW, NOW - PROCESSING_FAST_WINDOW_MS)).toBe(
+      PROCESSING_SLOW_REFRESH_INTERVAL_MS,
+    );
+  });
+
+  it("2분 넘게 기다리면 썸네일 만료 기준으로 돌아간다", () => {
+    expect(photosRefetchInterval(list, NOW, NOW - PROCESSING_SLOW_WINDOW_MS)).toBe(
+      untilThumbnailsExpire(list, NOW),
+    );
+  });
+
+  it("썸네일이 하나도 없는 방이면 2분 뒤에도 재조회를 아주 멈추지는 않는다", () => {
+    expect(photosRefetchInterval({ items: [] }, NOW, NOW - PROCESSING_SLOW_WINDOW_MS)).toBe(
+      30 * 1000,
+    );
+  });
+
+  it("오래 막힌 사진이 있어도 새로 들어온 사진은 4초로 부른다", () => {
+    const firstSeenAt = new Map<number, number>();
+    trackNewestProcessingSince(firstSeenAt, [1], NOW - 5 * 60 * 1000);
+
+    const since = trackNewestProcessingSince(firstSeenAt, [1, 2], NOW);
+
+    expect(since).toBe(NOW);
+    expect(photosRefetchInterval(list, NOW, since)).toBe(PROCESSING_REFRESH_INTERVAL_MS);
+  });
+
+  it("처리가 끝난 사진은 기억에서 지운다", () => {
+    const firstSeenAt = new Map<number, number>([[1, NOW - 1000]]);
+
+    expect(trackNewestProcessingSince(firstSeenAt, [], NOW)).toBeNull();
+    expect(firstSeenAt.size).toBe(0);
+  });
+});
+
+describe("processingMediaIds", () => {
+  const processingOf = (mediaId: number): MediaItem =>
+    ({ mediaId, status: "PROCESSING", thumbnailUrl: null }) as unknown as MediaItem;
+  const readyOf = (mediaId: number): MediaItem =>
+    ({ mediaId, status: "READY", thumbnailUrl: `/t/${mediaId}` }) as unknown as MediaItem;
+
+  it("실시간 알림으로만 들어와 서버 목록에 없는 사진도 기다리는 사진에 넣는다", () => {
+    expect(processingMediaIds({ items: [readyOf(1)] }, [7])).toEqual([7]);
+  });
+
+  it("재조회로 썸네일이 생긴 사진은 목록 밖에서 기다리던 사진이어도 뺀다", () => {
+    expect(processingMediaIds({ items: [readyOf(7)] }, [7])).toEqual([]);
+  });
+
+  it("서버 목록의 처리 중 사진과 목록 밖 사진을 겹치지 않게 합친다", () => {
+    expect(processingMediaIds({ items: [processingOf(3)] }, [3, 4])).toEqual([3, 4]);
   });
 });
