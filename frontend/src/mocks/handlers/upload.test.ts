@@ -496,15 +496,19 @@ describe("POST /rooms/{roomId}/media — 완료 등록", () => {
     ]);
   });
 
-  it("이미 등록한 미디어를 다시 등록하면 400 ILLEGAL_UPLOAD_STATUS 다", async () => {
+  it("이미 등록한 미디어를 다시 등록하면 새로 만들지 않고 registered 로 돌려준다", async () => {
     const issued = await issueOne();
 
     await putToR2(issued);
     await registerMedia([issued.mediaId]);
 
     const response = await registerMedia([issued.mediaId]);
-    expect(response.status).toBe(400);
-    expect((await response.json()).code).toBe("ILLEGAL_UPLOAD_STATUS");
+    const body = await response.json();
+    expect(response.status).toBe(201);
+    expect(body.data.registered.map((m: { mediaId: number }) => m.mediaId)).toEqual([
+      issued.mediaId,
+    ]);
+    expect(body.data.failed).toEqual([]);
   });
 
   it("남이 발급받은 mediaId 가 섞이면 요청 전체가 403 MEDIA_FORBIDDEN 이다", async () => {
