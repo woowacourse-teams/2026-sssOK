@@ -34,6 +34,19 @@ export const setAnalyticsRoom = (context: AnalyticsRoomContext | null): void => 
 /** 지금 방. 끝나는 데 오래 걸리는 작업은 시작할 때 이 값을 잡아 뒀다가 `track` 에 넘긴다. */
 export const getAnalyticsRoom = (): AnalyticsRoomContext | null => roomContext;
 
+const send = (event: AnalyticsEventName, merged: Properties, beacon: boolean): boolean => {
+  if (client) {
+    // 페이지가 닫히는 중이면 평소 요청은 끊긴다. 비콘은 페이지가 사라진 뒤에도 브라우저가 보낸다.
+    if (beacon) client.capture(event, merged, { transport: "sendBeacon", send_instantly: true });
+    else client.capture(event, merged);
+    return true;
+  }
+  if (pendingEvents.length < MAX_PENDING_EVENTS) {
+    pendingEvents.push([event, merged]);
+  }
+  return false;
+};
+
 /**
  * 이벤트를 보낸다. 배포 빌드가 아니면 아무 일도 하지 않는다.
  * SDK 는 늦게 받으므로, 그 전에 난 이벤트는 모아 뒀다가 초기화가 끝나면 보낸다.
@@ -50,15 +63,27 @@ export const track = <E extends AnalyticsEventName>(
     return;
   }
 
-  const merged: Properties = { ...room, ...properties };
+  send(event, { ...room, ...properties }, false);
+};
 
-  if (client) {
-    client.capture(event, merged);
-    return;
+/**
+ * `track` 과 같지만 SDK 에 넘겼는지를 돌려준다 (#947). 아직 SDK 를 받기 전이라 쌓아 두기만
+ * 했다면 거짓이다 — 페이지가 닫히면 그 이벤트는 함께 사라지므로, 부르는 쪽이 나중에 다시
+ * 남길 수 있게 알려 준다.
+ *
+ * `beacon` 은 페이지가 닫히는 순간(`pagehide`)에 남길 때 쓴다.
+ */
+export const trackConfirmed = <E extends AnalyticsEventName>(
+  event: E,
+  properties: AnalyticsEvents[E],
+  room: AnalyticsRoomContext | null,
+  { beacon = false }: { beacon?: boolean } = {},
+): boolean => {
+  if (process.env.NODE_ENV !== "production") {
+    return false;
   }
-  if (pendingEvents.length < MAX_PENDING_EVENTS) {
-    pendingEvents.push([event, merged]);
-  }
+
+  return send(event, { ...room, ...properties }, beacon);
 };
 
 /**

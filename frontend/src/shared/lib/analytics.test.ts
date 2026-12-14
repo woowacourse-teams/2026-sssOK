@@ -158,6 +158,26 @@ describe("배포 빌드일 때", () => {
     expect(posthog.capture).toHaveBeenCalledWith("Room Create Started", {});
   });
 
+  it("trackConfirmed 는 SDK 를 받기 전이면 거짓을 돌려준다", () => {
+    const analytics = loadFresh();
+
+    expect(analytics.trackConfirmed("Room Create Started", {}, null)).toBe(false);
+  });
+
+  it("trackConfirmed 는 비콘으로 곧바로 보내고 참을 돌려준다", async () => {
+    const analytics = loadFresh();
+    await analytics.initAnalytics();
+
+    const sent = analytics.trackConfirmed("Room Create Started", {}, null, { beacon: true });
+
+    expect(sent).toBe(true);
+    expect(posthog.capture).toHaveBeenCalledWith(
+      "Room Create Started",
+      {},
+      { transport: "sendBeacon", send_instantly: true },
+    );
+  });
+
   it("방 안에서는 room_code 와 role 을 함께 보낸다", async () => {
     const analytics = loadFresh();
     await analytics.initAnalytics();

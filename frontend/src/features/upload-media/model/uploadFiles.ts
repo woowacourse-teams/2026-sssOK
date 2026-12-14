@@ -73,6 +73,7 @@ export const uploadFiles = async ({
   onStarted,
   onUploaded,
   onPreviewReady,
+  onBatchRegistered,
   signal,
 }: UploadFilesOptions): Promise<UploadResult> => {
   const recovered = await registerLeftovers(roomId, allFiles, token);
@@ -109,14 +110,31 @@ export const uploadFiles = async ({
       mediaId: one.mediaId,
       fileName: one.fileName,
       size: file.size,
+      file,
     })),
   );
 
   const previews = createUploadPreviews(signal);
   const deliveries: Promise<void>[] = [];
+  const fileByMediaId = new Map(targets.map((target) => [target.issued.mediaId, target.file]));
   const batcher = createRegisterBatcher({
     // 페이지가 닫혀도 이미 나간 등록은 끝까지 가야 올라간 사진이 방에 남는다.
-    register: (mediaIds) => registerMedia(roomId, { mediaIds }, token, { keepalive: true }),
+    register: async (mediaIds) => {
+      const response = await registerMedia(roomId, { mediaIds }, token, { keepalive: true });
+      const inRoom = [
+        ...response.registered.map(({ mediaId }) => mediaId),
+        ...response.failed
+          .filter(({ code }) => code === "UPLOAD_ALREADY_COMPLETED")
+          .map(({ mediaId }) => mediaId),
+      ];
+      onBatchRegistered?.(
+        inRoom.flatMap((mediaId) => {
+          const file = fileByMediaId.get(mediaId);
+          return file === undefined ? [] : [file];
+        }),
+      );
+      return response;
+    },
     batchSize: REGISTER_BATCH_SIZE,
     intervalMs: REGISTER_BATCH_INTERVAL_MS,
     isFatal: isFatalRegisterError,

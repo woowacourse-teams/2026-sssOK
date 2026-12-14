@@ -1,14 +1,19 @@
-import { useRef, useState } from "react";
+import { type Ref, useImperativeHandle, useRef, useState } from "react";
 
 import { useToast } from "@/shared/ui/toast";
 import { uploadErrorNoticeOf } from "../lib/uploadErrorNotice";
 import type { MediaSelection, RejectedSelection } from "../model/selectMediaFiles";
 import { trackUploadSelectionRejected } from "../model/trackUpload";
-import { useMediaUpload } from "../model/useMediaUpload";
+import { type StartUploadOptions, useMediaUpload } from "../model/useMediaUpload";
+import { useUnfinishedUpload } from "../model/useUnfinishedUpload";
+import { useUploadLeaveGuard } from "../model/useUploadLeaveGuard";
 import { useUploadFailure } from "../model/useUploadFailure";
 import type { PendingMedia } from "../model/types";
+import { LeaveUploadModal } from "./LeaveUploadModal";
 import { RejectedFilesModal } from "./RejectedFilesModal";
-import { UploadButton } from "./UploadButton";
+import { ReselectUploadModal } from "./ReselectUploadModal";
+import { UnfinishedUploadNotice } from "./UnfinishedUploadNotice";
+import { UploadButton, type UploadPicker } from "./UploadButton";
 import { UploadFailureModal } from "./UploadFailureModal";
 import { UploadProgressBar } from "./UploadProgressBar";
 
@@ -42,6 +47,16 @@ export interface MediaUploaderProps {
    * 입장 화면이 아직 멀쩡한 방인 줄 알고 곧장 되돌려보낸다.
    */
   onLeaveRoom?: () => void;
+  /**
+   * 라우터를 거치지 않고 갤러리를 떠나는 길(랜딩으로 가는 나가기)을 업로드 중에 붙잡는 손잡이 (#947).
+   * 라우터 이동은 알아서 붙잡지만, `location` 을 바꾸는 이동은 브라우저 기본 경고밖에 못 띄운다.
+   */
+  handleRef?: Ref<MediaUploaderHandle>;
+}
+
+export interface MediaUploaderHandle {
+  /** 업로드 중이면 확인 모달을 띄우고, 나가기를 고르면 `go` 를 부른다. 아니면 곧바로 부른다. */
+  confirmLeave: (go: () => void) => void;
 }
 
 /**
@@ -60,9 +75,12 @@ export const MediaUploader = ({
   onPreviewDiscarded,
   onRegistered,
   onLeaveRoom,
+  handleRef,
   hideButton = false,
 }: MediaUploaderProps) => {
   const [rejected, setRejected] = useState<RejectedSelection[]>([]);
+  /** 멈춘 사진을 직접 다시 골라야 한다고 알리는 중인지 (#947) */
+  const [isReselecting, setIsReselecting] = useState(false);
   const { showToast } = useToast();
   const closeUploadToast = useRef<(() => void) | null>(null);
   const failure = useUploadFailure();
@@ -105,8 +123,9 @@ export const MediaUploader = ({
     onError: (error) => {
       const { message, leavesRoom } = uploadErrorNoticeOf(error);
 
-      // 입장 불가 상태는 기존 방 이탈 흐름에서 처리한다.
+      // 입장 불가 상태는 기존 방 이탈 흐름에서 처리한다. 더 머물 수 없으니 붙잡지 않는다.
       if (leavesRoom) {
+        leaveGuard.allowLeave();
         onLeaveRoom?.();
         return;
       }
@@ -115,6 +134,22 @@ export const MediaUploader = ({
     },
   });
 
+  const leaveGuard = useUploadLeaveGuard(upload.progress !== null);
+  useImperativeHandle(handleRef, () => ({ confirmLeave: leaveGuard.confirmLeave }), [leaveGuard]);
+  const {
+    unfinished,
+    resumable,
+    dismiss: dismissUnfinished,
+    takeFiles,
+  } = useUnfinishedUpload(roomId);
+  const pickerRef = useRef<UploadPicker>(null);
+  /*
+   * 진행 바·실패 모달이 떠 있거나 선택 바가 자리를 차지하면 안내는 물러난다. 다시 올리기를
+   * 고르면 새 판이 이 기록을 덮어쓰며 안내도 사라진다.
+   */
+  const showUnfinished =
+    canUpload && unfinished !== null && upload.progress === null && !failure.isOpen && !hideButton;
+
   /**
    * 올릴 수 없는 사람의 파일은 한 장도 내보내지 않는다.
    *
@@ -122,11 +157,38 @@ export const MediaUploader = ({
    * 그래도 한 번 더 보는 건 **고르기와 재시도가 둘 다 이리로 모이기 때문**이다 —
    * 나중에 세 번째 길이 붙어도 서버까지 가서 403 을 받아오지는 않는다.
    */
-  const start = (files: File[]): void => {
+  const start = (files: File[], options?: StartUploadOptions): void => {
     if (!canUpload || files.length === 0 || upload.progress !== null) return;
 
     closeUploadToast.current?.();
-    upload.start(files);
+    void upload.start(files, options);
+  };
+
+  /**
+   * 끝내지 못한 판을 다시 올린다 (#947). 기기에 맡겨 둔 원본이 있으면 사진을 다시 고르지 않고
+   * 남은 것만 이어 올린다. 시간이 지났거나 맡기지 못했으면, 직접 다시 골라야 한다는 것과 이미
+   * 올라간 사진은 빼야 한다는 것을 모달로 먼저 알리고 그 안에서 선택기를 연다.
+   *
+   * 선택기는 모달의 버튼을 누른 그 자리에서 연다. 원본을 꺼내 본 뒤처럼 기다린 다음 열면,
+   * 브라우저가 "사용자가 누른 것" 으로 쳐 주지 않아 선택기가 뜨지 않는다.
+   */
+  const handleResume = async (): Promise<void> => {
+    if (!resumable) {
+      setIsReselecting(true);
+      return;
+    }
+
+    const stored = await takeFiles();
+    // 맡긴 원본을 찾지 못했다. 이어 올릴 수 없으니 다시 고르라고 알린다.
+    if (stored.length === 0) {
+      setIsReselecting(true);
+      return;
+    }
+
+    start(
+      stored.map(({ file }) => file),
+      { storedIds: stored.map(({ id }) => id) },
+    );
   };
 
   /**
@@ -167,7 +229,11 @@ export const MediaUploader = ({
         를 여기서 다시 만들게 된다.
       */}
       {canUpload && (
-        <UploadButton onSelect={handleSelect} hidden={hideButton || upload.progress !== null} />
+        <UploadButton
+          onSelect={handleSelect}
+          pickerRef={pickerRef}
+          hidden={hideButton || upload.progress !== null || showUnfinished}
+        />
       )}
       {upload.progress !== null && (
         <UploadProgressBar
@@ -175,6 +241,36 @@ export const MediaUploader = ({
           totalCount={upload.progress.totalCount}
           percent={upload.progress.percent}
           onCancel={upload.cancel}
+        />
+      )}
+      {showUnfinished && (
+        <UnfinishedUploadNotice
+          count={unfinished.total - unfinished.registered}
+          resumable={resumable}
+          onRetry={() => void handleResume()}
+          onDismiss={dismissUnfinished}
+        />
+      )}
+      {isReselecting && unfinished !== null && (
+        <ReselectUploadModal
+          remainingCount={unfinished.total - unfinished.registered}
+          uploadedCount={unfinished.registered}
+          onClose={() => setIsReselecting(false)}
+          onPick={() => {
+            setIsReselecting(false);
+            pickerRef.current?.open();
+          }}
+        />
+      )}
+      {leaveGuard.isAsking && (
+        <LeaveUploadModal
+          remainingCount={
+            upload.progress === null
+              ? 0
+              : upload.progress.totalCount - upload.progress.completedCount
+          }
+          onStay={leaveGuard.stay}
+          onLeave={leaveGuard.leave}
         />
       )}
       {rejected.length > 0 && (
