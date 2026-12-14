@@ -141,4 +141,102 @@ describe("putToStorage", () => {
 
     expect(result).toEqual({ type: "aborted" });
   });
+
+  /**
+   * 멈춤은 MSW 로 만들 수 없다 — 목 XHR 은 abort 를 무시하고 바로 끝난다.
+   * 그래서 진행 이벤트를 손으로 쏘는 가짜 XHR 로 갈아끼워 시계만 돌린다.
+   */
+  describe("멈춤 감지", () => {
+    class SilentXhr {
+      static last: SilentXhr;
+      readonly upload = new EventTarget();
+      private readonly events = new EventTarget();
+      status = 0;
+      abort = jest.fn(() => this.events.dispatchEvent(new Event("abort")));
+
+      constructor() {
+        SilentXhr.last = this;
+      }
+
+      open(): void {}
+      setRequestHeader(): void {}
+      send(): void {}
+      addEventListener(type: string, listener: EventListener): void {
+        this.events.addEventListener(type, listener);
+      }
+      progress(): void {
+        this.upload.dispatchEvent(new Event("progress"));
+      }
+      respond(status: number): void {
+        this.status = status;
+        this.events.dispatchEvent(new Event("load"));
+      }
+    }
+
+    const STALL_MS = 30_000;
+    const originalXhr = global.XMLHttpRequest;
+
+    beforeEach(() => {
+      jest.useFakeTimers();
+      global.XMLHttpRequest = SilentXhr as unknown as typeof XMLHttpRequest;
+    });
+
+    afterEach(() => {
+      global.XMLHttpRequest = originalXhr;
+      jest.useRealTimers();
+    });
+
+    const start = (signal?: AbortSignal): Promise<unknown> =>
+      putToStorage({
+        url: "https://r2.example/key",
+        headers: {},
+        file: imageFile(),
+        signal,
+        stallTimeoutMs: STALL_MS,
+      });
+
+    it("진행이 30초 동안 없으면 요청을 끊고 stalled 를 돌려준다", async () => {
+      const pending = start();
+
+      jest.advanceTimersByTime(STALL_MS - 1);
+      expect(SilentXhr.last.abort).not.toHaveBeenCalled();
+
+      jest.advanceTimersByTime(1);
+
+      expect(SilentXhr.last.abort).toHaveBeenCalledTimes(1);
+      await expect(pending).resolves.toEqual({ type: "stalled" });
+    });
+
+    it("진행이 조금씩이라도 이어지면 끊지 않는다", async () => {
+      const pending = start();
+
+      for (let tick = 0; tick < 10; tick += 1) {
+        jest.advanceTimersByTime(STALL_MS - 1);
+        SilentXhr.last.progress();
+      }
+      SilentXhr.last.respond(200);
+
+      expect(SilentXhr.last.abort).not.toHaveBeenCalled();
+      await expect(pending).resolves.toEqual({ type: "success" });
+    });
+
+    it("사용자가 중단한 것은 멈춤이 아니라 aborted 다", async () => {
+      const controller = new AbortController();
+      const pending = start(controller.signal);
+
+      controller.abort();
+
+      await expect(pending).resolves.toEqual({ type: "aborted" });
+    });
+
+    it("끝난 요청에는 멈춤 시계가 남지 않는다", async () => {
+      const pending = start();
+      SilentXhr.last.respond(200);
+      await pending;
+
+      jest.advanceTimersByTime(STALL_MS * 2);
+
+      expect(SilentXhr.last.abort).not.toHaveBeenCalled();
+    });
+  });
 });

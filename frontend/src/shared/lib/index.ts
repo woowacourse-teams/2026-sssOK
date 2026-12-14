@@ -2,8 +2,10 @@ export {
   captureException,
   getAnalyticsRoom,
   initAnalytics,
+  markInternalMember,
   setAnalyticsRoom,
   track,
+  trackConfirmed,
 } from "./analytics";
 export type {
   AnalyticsDownloadSource,

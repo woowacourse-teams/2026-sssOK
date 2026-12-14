@@ -49,6 +49,17 @@ describe("usePendingMedia", () => {
     ]);
   });
 
+  it("나눠 등록돼 처리 중 미디어가 먼저 와도 로컬 미리보기 한 장으로 바뀐다 (#946)", () => {
+    const { result } = renderHook(() => usePendingMedia());
+
+    act(() => result.current.addProcessingMedia(processingMedia));
+    act(() => result.current.addPendingMedia({ mediaId: 1, file, folderIds: [] }));
+
+    expect(result.current.uploadSlots).toEqual([
+      { mediaId: 1, type: "local", file, folderIds: [] },
+    ]);
+  });
+
   it("미리보기를 폴더에 담고 꺼낸 상태를 즉시 반영한다", () => {
     const { result } = renderHook(() => usePendingMedia());
 

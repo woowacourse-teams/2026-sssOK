@@ -1,4 +1,4 @@
-import { useEffect, useId, useRef, useState } from "react";
+import { lazy, Suspense, useEffect, useId, useRef, useState } from "react";
 import { HiLink, HiQrCode } from "react-icons/hi2";
 
 import { track } from "@/shared/lib";
@@ -6,7 +6,12 @@ import { IconButton } from "@/shared/ui/icon-button";
 import { useToast } from "@/shared/ui/toast";
 import { shareRoomInviteLink } from "../lib/shareRoomInviteLink";
 import { Anchor, Description, Menu, MenuItem } from "./RoomShareButton.styles";
-import { RoomQrModal } from "./RoomQrModal";
+
+// QR 그리는 라이브러리(qrcode.react)는 모달을 열 때만 받는다. 이 버튼이 초대 링크 첫 화면에도 그려져서
+// 그대로 import 하면 첫 진입 번들(main.js)에 함께 실린다.
+const RoomQrModal = lazy(() =>
+  import("./RoomQrModal").then((module) => ({ default: module.RoomQrModal })),
+);
 
 interface RoomShareButtonProps {
   roomCode: string;
@@ -161,7 +166,11 @@ export const RoomShareButton = ({ roomCode }: RoomShareButtonProps) => {
           </Menu>
         )}
       </Anchor>
-      {isQrModalOpen && <RoomQrModal roomCode={roomCode} onClose={() => setIsQrModalOpen(false)} />}
+      {isQrModalOpen && (
+        <Suspense fallback={null}>
+          <RoomQrModal roomCode={roomCode} onClose={() => setIsQrModalOpen(false)} />
+        </Suspense>
+      )}
     </>
   );
 };

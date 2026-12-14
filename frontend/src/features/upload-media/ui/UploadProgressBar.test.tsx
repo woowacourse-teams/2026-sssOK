@@ -51,4 +51,23 @@ describe("UploadProgressBar", () => {
 
     expect(onCancel).toHaveBeenCalledTimes(1);
   });
+
+  it("오프라인이면 퍼센트 대신 연결을 기다리는 중이라고 알린다", () => {
+    renderBar({ percent: 40, offline: true });
+
+    const progressbar = screen.getByRole("progressbar");
+
+    expect(screen.getByRole("status")).toHaveTextContent(
+      "연결을 기다리고 있어요네트워크를 확인해 주세요",
+    );
+    expect(progressbar).not.toHaveTextContent("업로드 중");
+    // 진행률 값은 그대로 둔다 — 연결이 돌아오면 이어서 올라간다.
+    expect(progressbar).toHaveAttribute("aria-valuenow", "40");
+  });
+
+  it("오프라인이 아니면 안내를 띄우지 않는다", () => {
+    renderBar({ percent: 40 });
+
+    expect(screen.queryByText("연결을 기다리고 있어요")).not.toBeInTheDocument();
+  });
 });

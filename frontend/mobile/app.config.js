@@ -35,7 +35,10 @@ module.exports = ({ config }) => {
               action: "VIEW",
               autoVerify: true,
               category: ["BROWSABLE", "DEFAULT"],
-              data: [{ scheme: "https", host: inviteHost, pathPrefix: "/join/" }],
+              data: [
+                { scheme: "https", host: inviteHost, pathPrefix: "/join/" },
+                { scheme: "https", host: inviteHost, pathPrefix: "/rooms/" },
+              ],
             },
           ],
           permissions: [

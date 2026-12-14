@@ -30,8 +30,8 @@ const isLocalPhoto = (file: File): boolean =>
  * 처리가 끝나기 전에 정리를 시작하면 그 사진이 빠지거나 서버가 거절한다. 그래서 모두 READY 가
  * 될 때까지 정리를 막는다. 처리에 실패한(FAILED) 사진은 다시 READY 가 되지 않으니 기다리지 않는다.
  *
- * 갤러리는 썸네일이 없는 서버 항목을 그리지 않으므로, 그린 목록이 아니라 서버 목록 원본과
- * 올리는 중인 자리를 함께 넘겨야 한다.
+ * 갤러리는 썸네일이 없는 RESERVED 서버 항목을 그리지 않으므로, 그린 목록이 아니라 서버 목록
+ * 원본과 올리는 중인 자리를 함께 넘겨야 한다.
  */
 export const hasProcessingPhotos = (items: GalleryItem[]): boolean =>
   items.some((item) =>
