@@ -13,8 +13,11 @@ export const mergeGalleryItems = (photos: Media[], uploadSlots: GalleryItem[]): 
 
       if (preview) {
         itemsById.set(media.mediaId, { ...preview, folderIds: media.folderIds });
+        continue;
       }
-      continue;
+      // 처리 중인 사진은 썸네일이 없어도 로딩 칸으로 그리고 개수에 넣는다(방 사진 수와 같은 기준).
+      // 썸네일이 오면 같은 mediaId 자리에서 이미지로 바뀌므로 정렬 위치가 흔들리지 않는다.
+      if (media.status !== "PROCESSING") continue;
     }
 
     // 같은 파일은 한 번만 표시한다. 재조회된 서버의 폴더 정보가 미리보기보다 우선한다.

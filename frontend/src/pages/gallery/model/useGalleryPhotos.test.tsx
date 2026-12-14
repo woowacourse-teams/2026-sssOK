@@ -211,7 +211,7 @@ describe("useGalleryPhotos", () => {
     expect(result.current.isProcessingPhotos).toBe(false);
   });
 
-  it("썸네일이 없어 갤러리에 안 그려진 처리 중 사진도 처리 중으로 센다", async () => {
+  it("썸네일이 없는 처리 중 사진도 로딩 칸으로 그리고 개수와 처리 중 여부에 넣는다", async () => {
     const processing = {
       mediaId: 5007,
       folderIds: [],
@@ -239,7 +239,8 @@ describe("useGalleryPhotos", () => {
     const { result } = renderGalleryPhotos({ selectedFolderId: null, selectedOption: "all" });
 
     await waitFor(() => expect(result.current.isPending).toBe(false));
-    expect(result.current.galleryItems).toEqual([]);
+    expect(result.current.galleryItems.map((item) => item.mediaId)).toEqual([5007]);
+    expect(result.current.totalCount).toBe(1);
     expect(result.current.isProcessingPhotos).toBe(true);
   });
 });
