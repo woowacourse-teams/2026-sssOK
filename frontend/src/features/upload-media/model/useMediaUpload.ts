@@ -26,6 +26,13 @@ export interface UseMediaUploadOptions {
   /** PUT 성공 후 목록 미리보기가 준비됐을 때. */
   onPreviewReady?: (media: PendingMedia) => void;
   /**
+   * 미리보기를 띄웠지만 등록되지 못한 미디어. 판이 끝날 때 한 번 부른다 (#946).
+   *
+   * 남겨 두면 갤러리에 없는 사진이 내 화면에만 보이고, 재시도가 새 mediaId 로 다시 올리면서
+   * 같은 사진이 두 장씩 보인다. 밀려난 판도 부른다 — 남은 미리보기는 어느 판이든 틀린 화면이다.
+   */
+  onPreviewDiscarded?: (mediaIds: number[]) => void;
+  /**
    * 등록까지 끝났을 때. 갤러리 갱신과 실패 모달(#74)이 여기서 갈린다.
    *
    * 취소했거나 새 판이 시작된 뒤에 끝난 판도 **알린다** — 그때까지 올라간 파일은 그대로
@@ -48,6 +55,7 @@ export const useMediaUpload = ({
   folderIds,
   onRejected,
   onPreviewReady,
+  onPreviewDiscarded,
   onSettled,
   onError,
 }: UseMediaUploadOptions): {
@@ -92,6 +100,8 @@ export const useMediaUpload = ({
     setProgress(startUploadProgress(files));
 
     let result: UploadResult | null = null;
+    /** 이 판에서 화면에 띄운 미리보기. 판 전체가 무너지면 이것을 모두 거둔다. */
+    const previewedIds: number[] = [];
     const startedAt = performance.now();
     // 끝나기 전에 갤러리를 떠나도 이 판이 어느 방 것인지 남도록 시작할 때 잡아 둔다
     const analyticsRoom = getAnalyticsRoom();
@@ -114,10 +124,15 @@ export const useMediaUpload = ({
         onProgress: (one) => update((state) => withProgress(state, one)),
         onUploaded: (one) => update((state) => withUploaded(state, one)),
         onPreviewReady: (media) => {
-          if (isCurrent()) onPreviewReady?.(media);
+          if (!isCurrent()) return;
+          previewedIds.push(media.mediaId);
+          onPreviewReady?.(media);
         },
       });
     } catch (error) {
+      // 등록이 한 번도 통하지 않았거나 방·권한이 막혔다. 띄운 미리보기는 거둔다 — 이미 등록된
+      // 것이 섞여 있어도 서버 목록에 썸네일과 함께 다시 나타난다.
+      if (previewedIds.length > 0) onPreviewDiscarded?.(previewedIds);
       trackUploadError(files.length, analyticsRoom);
       if (isCurrent()) {
         onError?.(error);
@@ -138,6 +153,11 @@ export const useMediaUpload = ({
      * 돌리는 셈이다.
      */
     if (result !== null) {
+      // 실패분 중 미리보기를 띄운 것은 PUT 은 끝났지만 등록되지 못한 사진이다.
+      const discarded = result.failed
+        .map(({ mediaId }) => mediaId)
+        .filter((mediaId) => previewedIds.includes(mediaId));
+      if (discarded.length > 0) onPreviewDiscarded?.(discarded);
       trackUpload(result, performance.now() - startedAt, analyticsRoom);
       onSettled?.(result, { superseded: !isCurrent() });
     }

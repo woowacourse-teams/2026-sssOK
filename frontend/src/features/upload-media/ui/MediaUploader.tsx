@@ -30,6 +30,8 @@ export interface MediaUploaderProps {
   folderIds?: number[];
   /** PUT 성공 후 목록 미리보기가 준비됐을 때. */
   onPreviewReady?: (media: PendingMedia) => void;
+  /** 미리보기를 띄웠지만 등록되지 못해 거둬야 할 미디어. 업로드가 끝날 때 한 번 온다. */
+  onPreviewDiscarded?: (mediaIds: number[]) => void;
   /** 한 장이라도 서버 등록이 끝난 뒤 방 정보를 다시 불러올 때 사용한다. */
   onRegistered?: () => void;
   /**
@@ -55,6 +57,7 @@ export const MediaUploader = ({
   canUpload,
   folderIds,
   onPreviewReady,
+  onPreviewDiscarded,
   onRegistered,
   onLeaveRoom,
   hideButton = false,
@@ -72,6 +75,7 @@ export const MediaUploader = ({
     token,
     folderIds,
     onPreviewReady,
+    onPreviewDiscarded,
     onSettled: (result, { superseded }) => {
       if (result.registered.length > 0 || result.alreadyRegistered > 0) {
         onRegistered?.();

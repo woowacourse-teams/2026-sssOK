@@ -196,7 +196,9 @@ describe("MediaUploader", () => {
     await user.upload(getFileInput(), fileOf("a.jpg"));
 
     expect(await screen.findByRole("alert")).toHaveTextContent(
-      "네트워크가 끊겼어요. 연결을 확인하고 다시 올려 주세요.",
+      "네트워크가 끊겼어요.\n연결을 확인하고 다시 올려 주세요.",
+      // 두 줄로 나눈 문구라 줄바꿈까지 그대로 본다.
+      { normalizeWhitespace: false },
     );
   });
 

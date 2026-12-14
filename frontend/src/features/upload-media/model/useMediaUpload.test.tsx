@@ -372,3 +372,92 @@ it.each([false, true])(
     expect(onError).not.toHaveBeenCalled();
   },
 );
+
+it("여러 번 나눠 등록돼도 Photo Uploaded 는 업로드 한 번에 한 번만 남긴다 (#946)", async () => {
+  await enterRoom();
+  const registerRequests = { count: 0 };
+  server.events.on("request:start", ({ request }) => {
+    if (request.method === "POST" && new URL(request.url).pathname.endsWith("/media")) {
+      registerRequests.count += 1;
+    }
+  });
+  const onSettled = jest.fn();
+  const { result } = renderUpload({ onSettled });
+  jest.mocked(track).mockClear();
+
+  await act(async () => {
+    await result.current.start(
+      Array.from({ length: 12 }, (_, index) => fileOf(`사진${index}.jpg`, 3)),
+    );
+  });
+
+  expect(registerRequests.count).toBeGreaterThan(1);
+  const uploaded = jest.mocked(track).mock.calls.filter(([name]) => name === "Photo Uploaded");
+  expect(uploaded).toHaveLength(1);
+  expect(uploaded[0][1]).toMatchObject({ photo_count: 12 });
+  expect(onSettled).toHaveBeenCalledTimes(1);
+});
+
+describe("등록되지 못한 미리보기 거두기 (#946)", () => {
+  const registerPath = `${API_BASE_URL}/rooms/:roomId/media`;
+  const photos = (count: number): File[] =>
+    Array.from({ length: count }, (_, index) => fileOf(`사진${index}.jpg`, 3));
+
+  it("앞 묶음만 등록되고 남은 것이 실패하면 그 미리보기만 거둔다", async () => {
+    await enterRoom();
+    let calls = 0;
+    server.use(
+      http.post(registerPath, () => {
+        calls += 1;
+        // 첫 등록은 기본 목으로 넘기고, 그다음부터는 연결이 끊긴 것처럼 실패한다.
+        return calls === 1 ? undefined : HttpResponse.error();
+      }),
+    );
+    const onPreviewReady = jest.fn();
+    const onPreviewDiscarded = jest.fn();
+    const onSettled = jest.fn();
+    const { result } = renderUpload({ onPreviewReady, onPreviewDiscarded, onSettled });
+
+    await act(async () => {
+      await result.current.start(photos(7));
+    });
+
+    const settled = onSettled.mock.calls[0][0];
+    const failedIds = settled.failed.map(({ mediaId }: { mediaId: number }) => mediaId);
+    expect(settled.registered).toHaveLength(5);
+    expect(failedIds).toHaveLength(2);
+    expect(onPreviewReady).toHaveBeenCalledTimes(7);
+    expect(onPreviewDiscarded).toHaveBeenCalledTimes(1);
+    expect([...onPreviewDiscarded.mock.calls[0][0]].sort()).toEqual([...failedIds].sort());
+  });
+
+  it("등록이 한 번도 통하지 않으면 띄운 미리보기를 모두 거둔다", async () => {
+    await enterRoom();
+    server.use(http.post(registerPath, () => HttpResponse.error()));
+    const onPreviewReady = jest.fn();
+    const onPreviewDiscarded = jest.fn();
+    const onError = jest.fn();
+    const { result } = renderUpload({ onPreviewReady, onPreviewDiscarded, onError });
+
+    await act(async () => {
+      await result.current.start(photos(3));
+    });
+
+    const previewedIds = onPreviewReady.mock.calls.map(([media]) => media.mediaId);
+    expect(onError).toHaveBeenCalledTimes(1);
+    expect(previewedIds).toHaveLength(3);
+    expect(onPreviewDiscarded).toHaveBeenCalledWith(previewedIds);
+  });
+
+  it("전부 등록되면 거둘 것이 없다", async () => {
+    await enterRoom();
+    const onPreviewDiscarded = jest.fn();
+    const { result } = renderUpload({ onPreviewReady: jest.fn(), onPreviewDiscarded });
+
+    await act(async () => {
+      await result.current.start(photos(7));
+    });
+
+    expect(onPreviewDiscarded).not.toHaveBeenCalled();
+  });
+});

@@ -463,6 +463,7 @@ export const GalleryContent = ({ room, accessToken, userId, nickname }: GalleryC
         hideButton={selectedPhotoIds.length > 0 || isOrganizeBarVisible}
         folderIds={selectedFolderId === null ? undefined : [selectedFolderId]}
         onPreviewReady={addPendingMedia}
+        onPreviewDiscarded={removePendingMedia}
         onRegistered={() => refreshRoom()}
         /*
          * 업로드가 "이 방은 이제 없다" 고 답했다 (만료·삭제·세션 만료). 갤러리에 남겨두면
