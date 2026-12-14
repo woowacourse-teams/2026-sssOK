@@ -37,9 +37,8 @@ const formatDuration = (duration: number): string => {
 
 const createImageUrl = (item: GalleryItem): string => {
   if (item.type === "server") {
-    return (
-      item.media.thumbnailUrl ?? (item.media.type === "IMAGE" ? item.media.displayUrl : null) ?? ""
-    );
+    // 처리 중 사진의 displayUrl 은 원본(장당 수 MB)이라 격자에 쓰지 않고 로딩 칸으로 둔다.
+    return item.media.thumbnailUrl ?? "";
   }
   if (item.file.type.startsWith("video/")) return "";
 
@@ -160,6 +159,9 @@ const GalleryMediaCardView = ({
         {isWaitingForPreview ? (
           <MediaPreviewPlaceholder aria-label="미디어 미리보기 생성 중">
             <LoadingSpinner />
+            <PreparingLabel aria-hidden="true">
+              {isVideo ? "영상 준비 중" : "사진 준비 중"}
+            </PreparingLabel>
           </MediaPreviewPlaceholder>
         ) : (
           <>
@@ -221,11 +223,21 @@ const spin = keyframes`
 `;
 
 const MediaPreviewPlaceholder = styled.span`
-  display: grid;
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  justify-content: center;
+  gap: ${spacing[8]};
   width: 100%;
   height: 100%;
   background-color: ${colors.backgroundSubtle};
-  place-items: center;
+`;
+
+/** 칸이 작아 짧게 쓴다. 미리보기를 기다리는 영상 칸에도 쓰므로 종류에 맞춰 적는다. */
+const PreparingLabel = styled.span`
+  color: ${colors.textSecondary};
+
+  ${typography.caption3}
 `;
 
 const LoadingSpinner = styled.span`

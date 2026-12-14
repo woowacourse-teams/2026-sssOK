@@ -21,4 +21,5 @@ export type {
 export type { UploadProgressSnapshot } from "./model/uploadProgress";
 export type { UseMediaUploadOptions } from "./model/useMediaUpload";
 export type { UploadProgressBarProps } from "./ui/UploadProgressBar";
+export type { MediaUploaderHandle } from "./ui/MediaUploader";
 export type { RejectedFile } from "./api/types";

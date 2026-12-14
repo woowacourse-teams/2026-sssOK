@@ -22,6 +22,8 @@ export interface UploadTargetInfo {
   fileName: string;
   /** 원본 `File.size`. 퍼센트의 분모로 쓰인다. */
   size: number;
+  /** 원본. 발급이 거절한 파일을 기기에 맡긴 원본에서 빼는 데 쓴다 (#947). */
+  file?: File;
 }
 
 /** PUT 이 끝난 파일 한 건. 아직 등록 전이라 갤러리에는 없다. */
@@ -118,6 +120,11 @@ export interface UploadFilesOptions {
   onUploaded?: (uploaded: UploadedFile) => void;
   /** PUT 성공 후 썸네일(실패 시 원본)을 로컬 미리보기에 전달한다. */
   onPreviewReady?: (media: PendingMedia) => void;
+  /**
+   * 등록 묶음 하나가 통과할 때마다, 이제 방에 보이게 된 원본들과 함께 (#947).
+   * 판이 끝나기 전에 화면을 벗어나도 몇 장이 남았는지 적고, 맡겨 둔 원본을 지우는 데 쓴다.
+   */
+  onBatchRegistered?: (files: File[]) => void;
   /**
    * 중단하면 진행 중인 PUT 이 실제로 끊기고, 대기 중이던 파일은 출발하지 않는다.
    * 다만 **이미 올라간 파일은 그대로 등록한다** — 중단은 "아직 안 올린 것을 그만두는" 것이지

@@ -1,5 +1,5 @@
 import type { RenderResult } from "@testing-library/react";
-import type { ReactNode } from "react";
+import type { ReactElement, ReactNode } from "react";
 import { QueryClient, QueryClientProvider } from "@tanstack/react-query";
 import { fireEvent, screen, waitFor } from "@testing-library/react";
 import { render } from "../../../../test/renderWithToast";
@@ -588,5 +588,56 @@ describe("모바일 좌우 절반 터치", () => {
 
     expect(screen.queryByTestId("viewer-tap-previous")).not.toBeInTheDocument();
     expect(screen.queryByTestId("viewer-tap-next")).not.toBeInTheDocument();
+  });
+});
+
+describe("썸네일 처리 중인 사진", () => {
+  const processingItem: GalleryItem = {
+    mediaId: 21,
+    type: "server",
+    media: {
+      ...mediaOf(21, "processing.jpg"),
+      thumbnailUrl: null,
+      width: null,
+      height: null,
+      status: "PROCESSING",
+    },
+    folderIds: [],
+  };
+
+  it("원본을 띄우지 않고 준비 중임을 보여 준다", () => {
+    renderViewer([processingItem, items[0]]);
+
+    expect(screen.getByRole("status")).toHaveTextContent("사진을 준비하고 있어요");
+    expect(screen.queryByRole("img", { name: "processing.jpg" })).not.toBeInTheDocument();
+    expect(screen.getByRole("dialog", { name: "사진 크게 보기" })).toBeInTheDocument();
+  });
+
+  it("목록 재조회로 썸네일이 오면 같은 자리에서 사진을 그린다", () => {
+    const queryClient = new QueryClient();
+    const renderWith = (item: GalleryItem): ReactElement => (
+      <QueryClientProvider client={queryClient}>
+        <MediaViewerModal
+          items={[item]}
+          activeMediaId={item.mediaId}
+          roomId={ROOM_ID}
+          hostId={99}
+          selectedPhotoIds={[]}
+          onChange={jest.fn()}
+          onClose={jest.fn()}
+          onToggle={jest.fn()}
+          onDeleted={jest.fn()}
+        />
+      </QueryClientProvider>
+    );
+    const { rerender } = render(renderWith(processingItem));
+
+    rerender(renderWith({ ...processingItem, media: mediaOf(21, "processing.jpg") }));
+
+    expect(screen.queryByText("사진을 준비하고 있어요")).not.toBeInTheDocument();
+    expect(screen.getByRole("img", { name: "processing.jpg" })).toHaveAttribute(
+      "src",
+      "https://example.com/21/thumbnail.webp",
+    );
   });
 });

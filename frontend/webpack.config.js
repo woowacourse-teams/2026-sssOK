@@ -15,7 +15,12 @@ if (!process.env.API_BASE_URL?.trim()) {
   throw new Error("API_BASE_URL 환경변수가 필요합니다.");
 }
 
-module.exports = {
+// 첫 진입 청크(main.js) 크기 상한(압축 전 바이트). 초대 링크를 처음 여는 사람이 받는 코드라
+// 갤러리 같은 무거운 화면 코드가 다시 섞여 들어오면 운영 빌드(CI 포함)를 실패시킨다 (#926).
+// 의도한 증가라면 원인을 확인한 뒤 이 값을 올린다.
+const MAX_ENTRY_SIZE = 550_000;
+
+const config = {
   mode: "development",
   entry: "./src/index.tsx",
 
@@ -72,6 +77,8 @@ module.exports = {
       // PostHog 프로젝트를 바꿔 보낼 때만 넘긴다. src/shared/config/analytics.ts 참고
       "process.env.POSTHOG_KEY": JSON.stringify(process.env.POSTHOG_KEY),
       "process.env.POSTHOG_HOST": JSON.stringify(process.env.POSTHOG_HOST),
+      // 팀원 회원 ID(쉼표 구분). 이 계정으로 로그인한 기기를 지표에서 뺀다. src/shared/config/analytics.ts 참고
+      "process.env.INTERNAL_MEMBER_IDS": JSON.stringify(process.env.INTERNAL_MEMBER_IDS),
       // 이 번들이 몇 버전인지. src/shared/config/version.ts 참고
       "process.env.APP_VERSION": JSON.stringify(version),
     }),
@@ -149,3 +156,17 @@ module.exports = {
     },
   },
 };
+
+module.exports = (_env, argv) => ({
+  ...config,
+  performance:
+    argv.mode === "production"
+      ? {
+          hints: "error",
+          maxEntrypointSize: MAX_ENTRY_SIZE,
+          maxAssetSize: MAX_ENTRY_SIZE,
+          // 나눠 둔 화면 청크는 열 때 받으므로 첫 진입 청크만 본다
+          assetFilter: (file) => /^main\..*\.js$/.test(file),
+        }
+      : false,
+});

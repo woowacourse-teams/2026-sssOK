@@ -22,19 +22,35 @@ export interface AnalyticsEvents {
   "Room Join Failed": { room_code: string; reason: string };
 
   /** 프론트 파일 검증을 통과한 파일의 업로드 처리를 시작했을 때. 재시도도 포함한다. */
-  "Photo Upload Started": { photo_count: number; total_bytes: number };
+  "Photo Upload Started": {
+    photo_count: number;
+    total_bytes: number;
+    /** 기기에 맡겨 둔 원본으로 끝내지 못한 판을 이어 올렸다 (#947). */
+    resumed?: true;
+  };
   "Photo Uploaded": {
     photo_count: number;
     failed_count: number;
     duration_ms: number;
     /** 성공 파일의 포맷별 수. jpg는 jpeg로 합치고, 상세 정보가 없으면 unknown으로 센다. */
     uploaded_format_counts: Record<string, number>;
+    /**
+     * 끝나기 전에 페이지를 떠난 판 (#947). `page_left` 는 탭을 닫거나 새로고침했을 때 그 자리에서,
+     * `found_later` 는 그것도 못 보내고 끊긴 판을 다음 방문 때 기록으로 찾아 남긴 것이다.
+     */
+    interrupted?: "page_left" | "found_later";
   };
   /**
    * 프론트 검증 거절은 사유별로 즉시 기록한다 (`stage: selection`).
    * 전송 결과는 한 장도 못 올린 판만 기록하고, 일부 성공 시 `Photo Uploaded.failed_count` 로 남긴다.
    */
-  "Photo Upload Failed": { reason: string; failed_count: number; stage?: "selection" };
+  "Photo Upload Failed": {
+    reason: string;
+    failed_count: number;
+    stage?: "selection";
+    /** `Photo Uploaded.interrupted` 와 같다. 이때 `reason` 은 `INTERRUPTED` 다. */
+    interrupted?: "page_left" | "found_later";
+  };
   /** 아무것도 안 고른 상태에서 처음 한 장을 골랐을 때. 선택 후 다운로드 전환율을 계산하는 데 쓴다. */
   "Photo Selection Started": Record<string, never>;
   /**
