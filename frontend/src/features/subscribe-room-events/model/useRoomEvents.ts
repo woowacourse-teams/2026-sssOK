@@ -43,6 +43,11 @@ interface UseRoomEventsParams {
 
 const FOLDER_CHANGE_EVENTS = ["folder.created", "folder.renamed", "folder.deleted"] as const;
 
+/** `EventSource.CLOSED`. 브라우저가 스스로는 더 이상 다시 붙지 않는 상태다. */
+const EVENT_SOURCE_CLOSED = 2;
+const RETRY_BASE_DELAY_MS = 1_000;
+const RETRY_MAX_DELAY_MS = 30_000;
+
 export const useRoomEvents = ({
   roomId,
   roomCode,
@@ -108,15 +113,18 @@ export const useRoomEvents = ({
     const url = new URL(`${API_BASE_URL}/rooms/${roomId}/events`, window.location.origin);
     url.searchParams.set("token", token);
 
-    const eventSource = new EventSource(url);
     const reportRoom = (code: string | null): void | undefined =>
       window.ReactNativeWebView?.postMessage(
         JSON.stringify({ type: "push/current-room", roomCode: code }),
       );
+    let eventSource: EventSource | null = null;
+    let retryTimer: number | undefined;
+    let retryCount = 0;
     let hasReportedConnectionError = false;
     let hasDisconnected = false;
 
     const handleOpen = (): void => {
+      retryCount = 0;
       if (roomCode) reportRoom(roomCode);
       if (!hasDisconnected) return;
       hasDisconnected = false;
@@ -126,6 +134,9 @@ export const useRoomEvents = ({
     const handleConnectionError = (): void => {
       if (roomCode) reportRoom(null);
       hasDisconnected = true;
+      // 네트워크가 잠깐 끊긴 정도면 브라우저가 알아서 다시 붙는다(CONNECTING).
+      // 서버가 오류로 응답하면 연결을 닫고(CLOSED) 다시 시도하지 않아서 직접 붙인다.
+      if (eventSource?.readyState === EVENT_SOURCE_CLOSED) scheduleReconnect();
       if (hasReportedConnectionError) return;
 
       hasReportedConnectionError = true;
@@ -218,37 +229,72 @@ export const useRoomEvents = ({
       if (payload) onOrganizeJobUpdatedRef.current?.(payload);
     };
 
-    eventSource.addEventListener("upload.requested", handleUploadRequested);
-    eventSource.addEventListener("open", handleOpen);
-    eventSource.addEventListener("organize.room.changed", handleOrganizeRoomChanged);
-    eventSource.addEventListener("organize.job.updated", handleOrganizeJobUpdated);
-    eventSource.addEventListener("media.created", handleMediaCreated);
-    eventSource.addEventListener("media.ready", handleMediaReady);
-    eventSource.addEventListener("media.deleted", handleMediaDeleted);
-    FOLDER_CHANGE_EVENTS.forEach((type) =>
-      eventSource.addEventListener(type, handleFoldersChanged),
-    );
-    eventSource.addEventListener("folder.deleted", handleFolderDeleted);
-    eventSource.addEventListener("media.folders.updated", handleMediaFoldersUpdated);
-    eventSource.addEventListener("media.likes.updated", handleMediaLikesUpdated);
-    eventSource.addEventListener("error", handleConnectionError);
+    const listeners: [string, (event: MessageEvent<string>) => void][] = [
+      ["upload.requested", handleUploadRequested],
+      ["open", handleOpen],
+      ["organize.room.changed", handleOrganizeRoomChanged],
+      ["organize.job.updated", handleOrganizeJobUpdated],
+      ["media.created", handleMediaCreated],
+      ["media.ready", handleMediaReady],
+      ["media.deleted", handleMediaDeleted],
+      ...FOLDER_CHANGE_EVENTS.map((type): [string, (event: MessageEvent<string>) => void] => [
+        type,
+        handleFoldersChanged,
+      ]),
+      ["folder.deleted", handleFolderDeleted],
+      ["media.folders.updated", handleMediaFoldersUpdated],
+      ["media.likes.updated", handleMediaLikesUpdated],
+      ["error", handleConnectionError],
+    ];
+
+    const connect = (): void => {
+      const source = new EventSource(url);
+      listeners.forEach(([type, listener]) => source.addEventListener(type, listener));
+      eventSource = source;
+    };
+
+    const disconnect = (): void => {
+      window.clearTimeout(retryTimer);
+      retryTimer = undefined;
+      if (!eventSource) return;
+      const source = eventSource;
+      eventSource = null;
+      listeners.forEach(([type, listener]) => source.removeEventListener(type, listener));
+      source.close();
+    };
+
+    const reconnect = (): void => {
+      disconnect();
+      connect();
+    };
+
+    function scheduleReconnect(): void {
+      if (retryTimer !== undefined) return;
+      const delay = Math.min(RETRY_BASE_DELAY_MS * 2 ** retryCount, RETRY_MAX_DELAY_MS);
+      retryCount += 1;
+      retryTimer = window.setTimeout(reconnect, delay);
+    }
+
+    // 망이 돌아왔다. 열려 있던 연결은 죽은 채 남았을 수 있어 새로 붙이고, 그사이 놓친 것은 다시 읽는다.
+    const handleOnline = (): void => {
+      hasDisconnected = true;
+      reconnect();
+    };
+
+    // 앱이 뒤에 있는 동안 연결이 닫혔으면 다음 재시도를 기다리지 않고 바로 붙인다.
+    const handleVisibilityChange = (): void => {
+      if (document.visibilityState !== "visible") return;
+      if (eventSource?.readyState === EVENT_SOURCE_CLOSED) reconnect();
+    };
+
+    connect();
+    window.addEventListener("online", handleOnline);
+    document.addEventListener("visibilitychange", handleVisibilityChange);
 
     return () => {
-      eventSource.removeEventListener("upload.requested", handleUploadRequested);
-      eventSource.removeEventListener("open", handleOpen);
-      eventSource.removeEventListener("organize.room.changed", handleOrganizeRoomChanged);
-      eventSource.removeEventListener("organize.job.updated", handleOrganizeJobUpdated);
-      eventSource.removeEventListener("media.created", handleMediaCreated);
-      eventSource.removeEventListener("media.ready", handleMediaReady);
-      eventSource.removeEventListener("media.deleted", handleMediaDeleted);
-      FOLDER_CHANGE_EVENTS.forEach((type) =>
-        eventSource.removeEventListener(type, handleFoldersChanged),
-      );
-      eventSource.removeEventListener("folder.deleted", handleFolderDeleted);
-      eventSource.removeEventListener("media.folders.updated", handleMediaFoldersUpdated);
-      eventSource.removeEventListener("media.likes.updated", handleMediaLikesUpdated);
-      eventSource.removeEventListener("error", handleConnectionError);
-      eventSource.close();
+      window.removeEventListener("online", handleOnline);
+      document.removeEventListener("visibilitychange", handleVisibilityChange);
+      disconnect();
       if (roomCode) reportRoom(null);
     };
   }, [queryClient, roomId, roomCode, userId, token]);

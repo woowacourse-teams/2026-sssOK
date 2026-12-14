@@ -9,6 +9,7 @@ import { useRoomEvents } from "./useRoomEvents";
 class FakeEventSource {
   static instances: FakeEventSource[] = [];
   private listeners = new Map<string, Set<(event: MessageEvent<string>) => void>>();
+  readyState = 0;
 
   constructor(public url: URL) {
     FakeEventSource.instances.push(this);
@@ -23,7 +24,9 @@ class FakeEventSource {
     this.listeners.get(type)?.delete(listener);
   }
 
-  close() {}
+  close() {
+    this.readyState = 2;
+  }
 
   emit(type: string, data?: unknown) {
     const event = new MessageEvent(type, { data: JSON.stringify(data) });
@@ -187,6 +190,90 @@ describe("useRoomEvents 사진 정리 이벤트", () => {
 
     source.emit("error");
     source.emit("open");
+    expect(onReconnected).toHaveBeenCalledTimes(1);
+  });
+
+  describe("브라우저가 다시 붙지 않는 경우", () => {
+    beforeEach(() => jest.useFakeTimers());
+    afterEach(() => jest.useRealTimers());
+
+    it("서버 오류로 연결이 닫히면 잠시 뒤 새로 붙고, 붙으면 재연결을 알린다", () => {
+      const onReconnected = jest.fn();
+      const { source } = renderRoomEvents({ onReconnected });
+      source.emit("open");
+
+      source.readyState = 2;
+      act(() => source.emit("error"));
+      expect(FakeEventSource.instances).toHaveLength(1);
+
+      act(() => jest.advanceTimersByTime(1_000));
+      expect(FakeEventSource.instances).toHaveLength(2);
+
+      const next = FakeEventSource.instances[1];
+      act(() => next.emit("open"));
+      expect(onReconnected).toHaveBeenCalledTimes(1);
+    });
+
+    it("새로 붙는 것도 실패하면 간격을 늘려 다시 시도한다", () => {
+      renderRoomEvents({});
+      const fail = (): void => {
+        const latest = FakeEventSource.instances[FakeEventSource.instances.length - 1];
+        latest.readyState = 2;
+        act(() => latest.emit("error"));
+      };
+
+      fail();
+      act(() => jest.advanceTimersByTime(1_000));
+      expect(FakeEventSource.instances).toHaveLength(2);
+
+      fail();
+      act(() => jest.advanceTimersByTime(1_999));
+      expect(FakeEventSource.instances).toHaveLength(2);
+      act(() => jest.advanceTimersByTime(1));
+      expect(FakeEventSource.instances).toHaveLength(3);
+    });
+
+    it("브라우저가 스스로 다시 붙는 중이면 따로 붙이지 않는다", () => {
+      const { source } = renderRoomEvents({});
+
+      act(() => source.emit("error"));
+      act(() => jest.advanceTimersByTime(60_000));
+
+      expect(FakeEventSource.instances).toHaveLength(1);
+    });
+
+    it("화면에 돌아왔을 때 연결이 닫혀 있으면 기다리지 않고 바로 붙인다", () => {
+      const { source } = renderRoomEvents({});
+      source.readyState = 2;
+      act(() => source.emit("error"));
+
+      act(() => document.dispatchEvent(new Event("visibilitychange")));
+
+      expect(FakeEventSource.instances).toHaveLength(2);
+    });
+
+    it("구독을 끊으면 예약된 재시도도 하지 않는다", () => {
+      const { source, unmount } = renderRoomEvents({});
+      source.readyState = 2;
+      act(() => source.emit("error"));
+
+      unmount();
+      act(() => jest.advanceTimersByTime(60_000));
+
+      expect(FakeEventSource.instances).toHaveLength(1);
+    });
+  });
+
+  it("망이 돌아오면 연결을 새로 붙이고 재연결을 알린다", () => {
+    const onReconnected = jest.fn();
+    const { source } = renderRoomEvents({ onReconnected });
+    source.emit("open");
+
+    act(() => window.dispatchEvent(new Event("online")));
+
+    expect(source.readyState).toBe(2);
+    expect(FakeEventSource.instances).toHaveLength(2);
+    act(() => FakeEventSource.instances[1].emit("open"));
     expect(onReconnected).toHaveBeenCalledTimes(1);
   });
 });
