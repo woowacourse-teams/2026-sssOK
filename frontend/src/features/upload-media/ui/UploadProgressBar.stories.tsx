@@ -34,6 +34,16 @@ export const Starting: Story = {
   },
 };
 
+export const Offline: Story = {
+  args: {
+    completedCount: 20,
+    totalCount: 24,
+    percent: 62,
+    offline: true,
+    onCancel: () => {},
+  },
+};
+
 /** 03 · 업로드 진행 — 절반쯤 올라간 상태 */
 export const Uploading: Story = {
   args: {

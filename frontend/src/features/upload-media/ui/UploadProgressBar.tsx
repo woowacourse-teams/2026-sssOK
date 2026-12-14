@@ -1,4 +1,4 @@
-import { LuLoaderCircle } from "react-icons/lu";
+import { LuLoaderCircle, LuWifiOff } from "react-icons/lu";
 
 import { FloatingBar } from "@/shared/ui/floating-bar";
 import {
@@ -6,6 +6,7 @@ import {
   Count,
   Dock,
   Fill,
+  OfflineText,
   Spinner,
   Status,
   StatusText,
@@ -18,6 +19,11 @@ export interface UploadProgressBarProps {
   totalCount: number;
   /** 0~100. 장수가 아니라 바이트 기준이다 */
   percent: number;
+  /**
+   * 기기가 오프라인인지. 이때는 업로드가 연결을 기다리며 멈춰 있으므로, 퍼센트 대신 기다리는 중임과
+   * 네트워크 확인을 알린다. 연결이 돌아오면 남은 파일을 이어서 올린다.
+   */
+  offline?: boolean;
   onCancel: () => void;
 }
 
@@ -31,6 +37,7 @@ export const UploadProgressBar = ({
   completedCount,
   totalCount,
   percent,
+  offline = false,
   onCancel,
 }: UploadProgressBarProps) => {
   return (
@@ -48,12 +55,22 @@ export const UploadProgressBar = ({
           aria-valuenow={percent}
         >
           <Fill style={{ width: `${percent}%` }} />
-          <StatusText>
-            <Spinner>
-              <LuLoaderCircle />
-            </Spinner>
-            업로드 중... {percent}%
-          </StatusText>
+          {offline ? (
+            <StatusText role="status">
+              <LuWifiOff aria-hidden />
+              <OfflineText>
+                <span>연결을 기다리고 있어요</span>
+                <span>네트워크를 확인해 주세요</span>
+              </OfflineText>
+            </StatusText>
+          ) : (
+            <StatusText>
+              <Spinner>
+                <LuLoaderCircle />
+              </Spinner>
+              업로드 중... {percent}%
+            </StatusText>
+          )}
         </Status>
         <CancelButton type="button" onClick={onCancel}>
           취소

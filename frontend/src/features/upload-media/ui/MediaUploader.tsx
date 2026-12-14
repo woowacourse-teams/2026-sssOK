@@ -5,6 +5,7 @@ import { uploadErrorNoticeOf } from "../lib/uploadErrorNotice";
 import type { MediaSelection, RejectedSelection } from "../model/selectMediaFiles";
 import { trackUploadSelectionRejected } from "../model/trackUpload";
 import { type StartUploadOptions, useMediaUpload } from "../model/useMediaUpload";
+import { useOnlineStatus } from "../model/useOnlineStatus";
 import { useUnfinishedUpload } from "../model/useUnfinishedUpload";
 import { useUploadLeaveGuard } from "../model/useUploadLeaveGuard";
 import { useUploadFailure } from "../model/useUploadFailure";
@@ -88,6 +89,7 @@ export const MediaUploader = ({
    * 발급이 거절한 파일(`onRejected`)은 아직 잇지 않았다 — "고른 장수" 를 서버 응답으로
    * 정정하는 문제라, 실패 모달(#74)의 몫이 아니다.
    */
+  const online = useOnlineStatus();
   const upload = useMediaUpload({
     roomId,
     token,
@@ -240,6 +242,7 @@ export const MediaUploader = ({
           completedCount={upload.progress.completedCount}
           totalCount={upload.progress.totalCount}
           percent={upload.progress.percent}
+          offline={!online}
           onCancel={upload.cancel}
         />
       )}
