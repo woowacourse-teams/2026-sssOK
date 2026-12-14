@@ -90,6 +90,18 @@ export const StatusText = styled.span`
   display: flex;
   align-items: center;
   gap: ${spacing[8]};
+
+  /* 두 줄짜리 오프라인 안내가 자리를 다 가져가도 아이콘은 줄어들지 않게 한다. */
+  > svg {
+    flex-shrink: 0;
+  }
+`;
+
+export const OfflineText = styled.span`
+  display: flex;
+  flex-direction: column;
+  line-height: 15px;
+  white-space: nowrap;
 `;
 
 export const CancelButton = styled.button`
