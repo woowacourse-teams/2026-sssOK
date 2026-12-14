@@ -418,6 +418,31 @@ class RoomNotificationApiTest extends PostgresContainerSupport {
         }
 
         @Test
+        void 같은_업로더가_나눠서_여러_번_등록해도_알림은_한_번만_간다() throws Exception {
+            given(fileStorage.findUploaded(any())).willReturn(Optional.of(new UploadedObject(1024, "image/jpeg")));
+
+            completeUpload(guest, List.of(reservedMedia(guest))).andExpect(status().isCreated());
+            completeUpload(guest, List.of(reservedMedia(guest))).andExpect(status().isCreated());
+            completeUpload(guest, List.of(reservedMedia(guest))).andExpect(status().isCreated());
+
+            verify(webPushClient, timeout(ASYNC_WAIT.toMillis())).send(sentTo(host), anyString());
+            verify(webPushClient, after(300).times(1)).send(sentTo(host), anyString());
+            verify(webPushClient, times(1)).send(sentTo(otherGuest), anyString());
+        }
+
+        @Test
+        void 다른_업로더의_알림은_따로_간다() throws Exception {
+            given(fileStorage.findUploaded(any())).willReturn(Optional.of(new UploadedObject(1024, "image/jpeg")));
+
+            completeUpload(guest, List.of(reservedMedia(guest))).andExpect(status().isCreated());
+            completeUpload(otherGuest, List.of(reservedMedia(otherGuest))).andExpect(status().isCreated());
+
+            verify(webPushClient, timeout(ASYNC_WAIT.toMillis()).times(2)).send(sentTo(host), anyString());
+            verify(webPushClient, after(300).times(1)).send(sentTo(guest), anyString());
+            verify(webPushClient, times(1)).send(sentTo(otherGuest), anyString());
+        }
+
+        @Test
         void 올린_본인과_알림을_끈_참여자와_다른_방_참여자에게는_가지_않는다() throws Exception {
             given(fileStorage.findUploaded(any())).willReturn(Optional.of(new UploadedObject(1024, "image/jpeg")));
             updateSetting(otherGuest, false);
