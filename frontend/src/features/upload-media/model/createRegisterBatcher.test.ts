@@ -173,4 +173,58 @@ describe("createRegisterBatcher", () => {
     expect(summary.unregisteredIds).toEqual([4]);
     expect(summary.error).toBe(error);
   });
+
+  it("지금 바로 보내면 앞 요청을 기다리지 않고 모인 것을 보낸다", async () => {
+    let release!: () => void;
+    const held = new Promise<void>((resolve) => {
+      release = resolve;
+    });
+    const register = jest.fn(async (mediaIds: number[]) => {
+      if (mediaIds.includes(1)) await held;
+      return { registered: mediaIds.map(mediaOf), failed: [] };
+    });
+    const batcher = create(register);
+
+    [1, 2, 3].forEach((id) => batcher.add(id));
+    batcher.add(4);
+    await flushPromises();
+    // 첫 묶음이 아직 안 끝났지만, 페이지가 가려지면 기다리지 않는다.
+    batcher.flushNow();
+    await flushPromises();
+    expect(register.mock.calls).toEqual([[[1, 2, 3]], [[4]]]);
+
+    release();
+    const summary = await batcher.finish();
+
+    expect(register).toHaveBeenCalledTimes(2);
+    expect(summary.registered.map(({ mediaId }) => mediaId).sort()).toEqual([1, 2, 3, 4]);
+    expect(summary.unregisteredIds).toEqual([]);
+  });
+
+  it("다시 보내도 소용없는 오류를 받으면 더 보내지 않고 멈춘다", async () => {
+    const fatal = new Error("room gone");
+    const register = jest
+      .fn<Promise<RegisterMediaResponse>, [number[]]>()
+      .mockImplementationOnce(async (mediaIds) => ({
+        registered: mediaIds.map(mediaOf),
+        failed: [],
+      }))
+      .mockRejectedValue(fatal);
+    const batcher = createRegisterBatcher({
+      register,
+      batchSize: 3,
+      intervalMs: 2_000,
+      isFatal: (error) => error === fatal,
+    });
+
+    [1, 2, 3, 4, 5, 6, 7, 8, 9, 10].forEach((id) => batcher.add(id));
+    const summary = await batcher.finish();
+
+    // 두 번째 묶음에서 막힌 뒤로는 요청이 더 나가지 않는다.
+    expect(register).toHaveBeenCalledTimes(2);
+    expect(summary.stopped).toBe(true);
+    expect(summary.error).toBe(fatal);
+    expect(summary.registered.map(({ mediaId }) => mediaId)).toEqual([1, 2, 3]);
+    expect([...summary.unregisteredIds].sort((a, b) => a - b)).toEqual([4, 5, 6, 7, 8, 9, 10]);
+  });
 });

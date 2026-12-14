@@ -8,6 +8,7 @@ import { http, HttpResponse } from "msw";
 import { MOCK_ROOM_CODES, MOCK_ROOM_ID } from "@/mocks/handlers/room";
 import { MOCK_R2_BASE_URL } from "@/mocks/handlers/upload";
 import { server } from "@/mocks/server";
+import { ApiError } from "@/shared/api";
 import { API_BASE_URL } from "@/shared/config";
 import { uploadFiles } from "./uploadFiles";
 
@@ -564,6 +565,99 @@ describe("나눠서 등록하기 (#946)", () => {
       const ids = onPreviewReady.mock.calls.map(([media]) => media.mediaId);
       expect(ids).toHaveLength(7);
       expect(new Set(ids).size).toBe(7);
+    } finally {
+      puts.restore();
+      register.mockRestore();
+    }
+  });
+
+  it("앞 묶음이 등록됐어도 방·권한 오류를 받으면 배치 전체의 실패로 던진다", async () => {
+    await enterRoom();
+    const puts = stubPuts();
+    const gone = new ApiError(410, "ROOM_EXPIRED", "만료된 방입니다");
+    const register = jest
+      .spyOn(registerModule, "registerMedia")
+      .mockImplementationOnce(async (_roomId, { mediaIds }) => ({
+        registered: mediaIds.map(mediaOf),
+        failed: [],
+      }))
+      .mockRejectedValue(gone);
+
+    try {
+      await expect(run(photos(12))).rejects.toBe(gone);
+      // 막힌 뒤로는 같은 거절을 또 받으러 가지 않는다.
+      expect(register).toHaveBeenCalledTimes(2);
+    } finally {
+      puts.restore();
+      register.mockRestore();
+    }
+  });
+
+  it("페이지가 가려지면 다 차지 않은 묶음도 바로 등록하고, 닫혀도 나가도록 보낸다", async () => {
+    await enterRoom();
+    const puts = stubPuts(3);
+    const register = jest
+      .spyOn(registerModule, "registerMedia")
+      .mockImplementation(async (_roomId, { mediaIds }) => ({
+        registered: mediaIds.map(mediaOf),
+        failed: [],
+      }));
+    const visibility = jest.spyOn(document, "visibilityState", "get");
+
+    try {
+      const uploading = run(photos(4));
+      await new Promise((resolve) => setTimeout(resolve, 50));
+      expect(register).not.toHaveBeenCalled();
+
+      visibility.mockReturnValue("hidden");
+      document.dispatchEvent(new Event("visibilitychange"));
+
+      expect(register).toHaveBeenCalledTimes(1);
+      expect(register.mock.calls[0][1].mediaIds).toHaveLength(2);
+      expect(register.mock.calls[0][3]).toEqual({ keepalive: true });
+
+      puts.release();
+      const result = await uploading;
+      expect(result.registered).toHaveLength(4);
+    } finally {
+      visibility.mockRestore();
+      puts.release();
+      puts.restore();
+      register.mockRestore();
+    }
+  });
+
+  it("응답이 끊겨 실패로 돌아간 사진은 재시도 때 새로 올리지 않고 먼저 등록해 본다", async () => {
+    await enterRoom();
+    const puts = stubPuts();
+    const files = photos(7);
+    const register = jest
+      .spyOn(registerModule, "registerMedia")
+      .mockImplementationOnce(async (_roomId, { mediaIds }) => ({
+        registered: mediaIds.map(mediaOf),
+        failed: [],
+      }))
+      .mockRejectedValueOnce(new ApiError(0, "NETWORK_ERROR", "끊김"))
+      .mockRejectedValueOnce(new ApiError(0, "NETWORK_ERROR", "끊김"))
+      // 서버에는 이미 등록돼 있었다. 다시 받으면 registered 로 돌려준다.
+      .mockImplementation(async (_roomId, { mediaIds }) => ({
+        registered: mediaIds.map(mediaOf),
+        failed: [],
+      }));
+
+    try {
+      const first = await run(files);
+      expect(first.failed).toHaveLength(2);
+      const failedIds = first.failed.map(({ mediaId }) => mediaId);
+      const putCount = (uploadModule.uploadOne as jest.Mock).mock.calls.length;
+
+      const retried = await run(first.failed.map(({ file }) => file));
+
+      // 옛 mediaId 로 등록만 하고, 새로 발급받아 다시 올리지 않는다.
+      expect(register.mock.calls[register.mock.calls.length - 1][1].mediaIds).toEqual(failedIds);
+      expect((uploadModule.uploadOne as jest.Mock).mock.calls.length).toBe(putCount);
+      expect(retried.registered.map(({ mediaId }) => mediaId)).toEqual(failedIds);
+      expect(retried.failed).toEqual([]);
     } finally {
       puts.restore();
       register.mockRestore();
