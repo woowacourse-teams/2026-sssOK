@@ -616,18 +616,6 @@ export const uploadHandlers = [
       return error(403, "MEDIA_FORBIDDEN", "본인이 발급받은 업로드가 아닙니다");
     }
 
-    // backend StoredFile.startProcessing은 이미 등록된 파일의 상태 전이를 요청 전체 오류로 처리한다.
-    if (
-      mediaIds.some((id) => {
-        const media = mediaById.get(id);
-        return (
-          media?.roomId === roomId && (media.status === "PROCESSING" || media.status === "READY")
-        );
-      })
-    ) {
-      return error(400, "ILLEGAL_UPLOAD_STATUS", "이미 등록된 미디어의 상태를 변경할 수 없습니다");
-    }
-
     const registered: ReturnType<typeof mediaPayload>[] = [];
     const failed: { mediaId: number; code: string; message: string }[] = [];
 
@@ -661,6 +649,13 @@ export const uploadHandlers = [
           code: "FILE_TOO_LARGE",
           message: "파일 용량이 허용 크기를 초과했습니다",
         });
+        continue;
+      }
+
+      // backend 는 이미 등록된 미디어를 다시 받으면 새로 만들지 않고 현재 정보를 registered 로 돌려준다.
+      // 응답이 끊겨 같은 묶음을 다시 보내는 경우가 이 길이다 (#946).
+      if (media.status === "PROCESSING" || media.status === "READY") {
+        registered.push(mediaPayload(media));
         continue;
       }
 

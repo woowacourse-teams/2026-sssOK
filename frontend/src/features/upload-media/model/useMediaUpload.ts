@@ -239,7 +239,8 @@ export const useMediaUpload = ({
         },
       });
     } catch (error) {
-      // 등록이 한 번도 통하지 않았다. 띄운 미리보기는 갤러리에 없는 사진이다.
+      // 등록이 한 번도 통하지 않았거나 방·권한이 막혔다. 띄운 미리보기는 거둔다 — 이미 등록된
+      // 것이 섞여 있어도 서버 목록에 썸네일과 함께 다시 나타난다.
       if (previewedIds.length > 0) onPreviewDiscarded?.(previewedIds);
       if (!reportedOnHide) trackUploadError(files.length, analyticsRoom);
       // 화면에 남아 있으면 오류 안내가 이 판을 설명한다. 떠났다면 돌아왔을 때 알린다.
