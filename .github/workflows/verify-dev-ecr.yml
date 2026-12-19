@@ -69,4 +69,4 @@ jobs:
           remote=$(aws ecr batch-get-image --repository-name "$REPOSITORY" \
             --image-ids "imageTag=$IMAGE_TAG" --query 'images[0].imageId.imageDigest' --output text)
           test "$remote" = "$pushed"
-          printf 'Verified ARM64 image\n\n- Tag `%s`\n- Digest `%s`\n' "$IMAGE_TAG" "$remote" >> "$GITHUB_STEP_SUMMARY"
+          printf 'Verified ARM64 image\n\n- Tag %s\n- Digest %s\n' "$IMAGE_TAG" "$remote" >> "$GITHUB_STEP_SUMMARY"
