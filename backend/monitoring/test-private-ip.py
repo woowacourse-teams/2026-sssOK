@@ -64,9 +64,14 @@ class PrivateIPTest(unittest.TestCase):
         self.assertNotIn('secret-value', str(failure.exception))
 
     def test_workflows_check_before_file_copy_and_pass_validated_ip(self):
-        for environment in ('dev', 'prod'):
+        # 파일을 직접 배치하는 두 구성만 검사한다. 신규 개발 워크플로는 ECR에 게시한다.
+        workflows = {
+            'dev': 'docs/deployment/archive/dev-blue-green/deploy-dev.yml.txt',
+            'prod': '.github/workflows/deploy-prod.yml',
+        }
+        for environment, path in workflows.items():
             with self.subTest(environment=environment):
-                workflow = (ROOT / f'.github/workflows/deploy-{environment}.yml').read_text()
+                workflow = (ROOT / path).read_text()
                 self.assertLess(workflow.index('배치 전 지표 포트 사설 IP 확인'), workflow.index('name: compose 파일 배치'))
                 self.assertIn(f'check-private-ip.py {environment} "$DEPLOY_PATH"', workflow)
                 self.assertIn('echo "MONITORING_PRIVATE_IP=$PRIVATE_IP" >> "$GITHUB_ENV"', workflow)

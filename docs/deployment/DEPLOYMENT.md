@@ -5,35 +5,25 @@
 ```mermaid
 flowchart LR
     F[작업 브랜치] -->|PR · CI| D[develop]
-    D -->|backend 변경| DD[Backend Dev Deploy]
-    DD --> DE[dev EC2\nself-hosted runner]
+    D -->|backend 변경| DD[ARM64 이미지 ECR 게시]
+    DD -. 선택 .-> DE[SSM 이미지 검증]
     D -->|릴리즈 PR| M[main]
     M -->|운영 배포 PR| P[deploy]
     P --> PD[Backend Prod Deploy]
     PD --> PE[prod EC2\nself-hosted runner]
-    DE --> R[(RDS: sssok_dev)]
     PE --> R2[(RDS: sssok)]
 ```
 
-- 이미지 빌드는 GitHub-hosted 러너에서, 서버 배포는 **EC2 위에 설치된 self-hosted 러너**에서 실행된다. 배포 잡이 러너 자체이자 배포 대상이므로 SSH/SCP가 필요 없다.
-- dev와 prod는 다른 EC2·runner·Compose·`.env`를 사용한다. 현재는 같은 RDS 인스턴스 안에서
-  `sssok_dev`와 `sssok` 데이터베이스를 분리한다.
-- 이미지 태그는 커밋 SHA를 사용한다. dev 이미지는 `dev-<커밋 SHA>`로, prod 이미지는 `<커밋 SHA>`로
-  식별한다. prod 이미지에는 운영 헬스체크가 성공한
-  뒤에 사람이 읽기 위한 `backend-vX.Y.Z`·`release-vX.Y.Z`·`latest` 별칭 태그가 추가로 붙지만,
-  배포·롤백에는 쓰지 않는다 (별칭은 다음 릴리스에서 다른 이미지로 옮겨간다 —
-  [버전과 릴리스 태그](#버전과-릴리스-태그) 참고).
-- dev·prod 모두 **블루-그린 무중단 배포**다. 새 이미지를 쉬는 칸(`app-blue`/`app-green`)에 띄워 readiness 를
-  확인한 뒤 nginx 가 가리키는 칸만 바꾸고, 기존 칸은 하던 일을 마친 뒤 끈다. 어느 단계에서 실패해도
-  트래픽은 기존 칸에 남는다 — [블루-그린 배포](#블루-그린-배포) 참고.
-- 두 환경은 같은 배포 스크립트·같은 칸 설정(메모리 한도·힙 상한)을 쓴다. develop 머지 때 dev 에서 먼저
-  돌기 때문에, 배포 방식의 문제는 운영에 가기 전에 dev 에서 드러난다.
+- 개발은 GitHub 호스팅 러너에서 ECR에 게시하고 선택적으로 SSM 이미지 검증을 요청한다.
+  태그는 `dev-<커밋 SHA>-<실행 ID>-<시도 번호>`다. 이 단계에서는 앱이나 DB를 변경하지 않는다.
+- 개발 서버는 단일 앱 교체를 별도 승인한다. [기존 Blue/Green 워크플로와 복구 절차](archive/dev-blue-green/README.md)는 실행 경로 밖에 둔다.
+- 운영은 자체 러너와 Blue/Green 방식을 유지한다. 운영 이미지 태그 기준은 아래 버전과 릴리스 태그 절을 참고한다.
 - 위 그림은 백엔드 경로다. 프론트엔드는 GitHub Actions 를 거치지 않고 AWS CodePipeline 이
   `deploy` 브랜치를 받아 S3 에 올린다 — [프론트엔드 배포](#프론트엔드-배포) 참고.
 
 > **왜 self-hosted인가**: GitHub-hosted 러너는 매 실행마다 IP가 바뀌는 임시 VM이라, 보안 그룹에서 특정 IP만 허용하는 정책과 근본적으로 충돌한다. self-hosted 러너를 EC2 안에 두면 배포 스텝이 "밖에서 안으로 접속"하는 게 아니라 "그 자리에서 로컬 실행"이 되므로, 22번 포트를 CI용으로 열어둘 필요가 아예 없어진다.
 
-## 서버 디렉터리 구조
+## 운영 및 이전 개발 서버 디렉터리 구조
 
 환경별 배포 경로(`DEPLOY_PATH`, 예: `/home/ec2-user/app`) 안에 아래 파일이 놓인다. dev와 prod는
 서로 다른 EC2의 서로 다른 경로를 사용한다.
@@ -241,10 +231,24 @@ curl -fsS https://monitor.ssssok.com/api/health
 Grafana 포트는 계속 `127.0.0.1:3000:3000`으로 유지한다. 롤백할 때 `grafana-data`와
 `prometheus-data` 볼륨은 삭제하지 않는다.
 
-## 개발(dev) 서버 세팅 (1회만)
+## 개발 이미지 게시와 검증
 
-`develop` 브랜치에 `backend/**` 변경이 병합될 때마다 자동 배포되는 백엔드 dev 서버다. 운영과
-**물리적으로 다른 EC2**에서 돌고, DB는 운영과 **같은 RDS 인스턴스**를 쓰되 데이터베이스만 분리한다.
+develop에 [개발 워크플로](../../.github/workflows/deploy-dev.yml)의 `on.push.paths`에 해당하는 변경이 병합되면 GitHub 호스팅 러너가 ARM64 이미지를 게시한다.
+예를 들어 `backend/nginx.conf`, 백엔드 Markdown 문서, 중앙 모니터링 설정만 바뀌면 게시하지 않는다.
+`deploy-dev.yml` 자체의 변경은 게시 대상이다.
+기존 서버는 현재 버전을 유지한다. 수동 실행도 develop에서만 게시하며 두 앱을 번갈아 실행하지 않는다.
+실제 서비스 교체는 별도 승인 후 앱 한 개로 진행한다. 교체 중에는 요청을 처리하지 못할 수 있다.
+
+1. 저장소 시크릿 `DEV_ECR_PUBLISH_ROLE_ARN`으로 OIDC 인증 후 ECR에 게시하고 digest를 비교한다.
+2. 서버 검증 도구와 전용 IAM 역할, SSM 문서를 준비한 뒤 저장소 시크릿 `DEV_SSM_VERIFY_ROLE_ARN`과
+   `DEV_SSM_VERIFY_INSTANCE_ID`를 등록하고 저장소 변수 `DEV_SSM_VERIFY_ENABLED`를 `true`로 지정한다.
+   변수를 비우거나 `false`로 바꾸면 이후 실행은 이미지만 게시한다.
+3. Actions 요약의 명령 ID로 서울 리전 Systems Manager Run Command에서 대상과 최종 성공을 확인한다.
+   요청 접수만으로 서버 검증이나 앱 교체가 완료된 것은 아니다. 실패하면 서버 도구와 디스크 여유를 확인한다.
+
+## 기존 개발 서버 구성 기록
+
+아래 1번부터 7번까지는 이전 서버의 참고 자료다. 새 서버에 이 러너나 두 슬롯을 설치하지 않는다.
 
 ### 1. EC2 준비
 
@@ -318,10 +322,6 @@ tar xzf ./actions-runner-linux-arm64.tar.gz
 
 서비스 등록은 운영과 동일 (`sudo ./svc.sh install && sudo ./svc.sh start`).
 
-> dev 배포 워크플로(`deploy-dev.yml`)는 `runs-on: [self-hosted, linux, ARM64, dev]`처럼
-> `dev` 라벨을 지정해서, 운영 배포 워크플로(`runs-on: [self-hosted, linux, ARM64, prod]`)가 실수로 dev
-> 러너에서 돌거나 그 반대가 되는 일이 없게 한다.
-
 ### 6. GitHub Secrets 등록
 
 `Settings → Environments → development → Environment secrets`
@@ -357,11 +357,9 @@ gh pr create --base deploy --head main --title "deploy: 운영 배포" --body "m
 승격 PR을 만들기 전에 릴리스 준비 PR에서 통합 릴리스와 필요한 서비스 버전을 올린다. 백엔드
 버전은 작업 PR에서 누적한 버전 의도를 집계해 한 번 반영한다 — 자세한 기준은 아래에 정리돼 있다.
 
-## 블루-그린 배포
+## 운영과 이전 개발 서버의 블루-그린 구성 기록
 
-dev·prod 각 EC2(t4g.medium, 4GiB) 한 대 안에서 앱 컨테이너 두 칸(`app-blue`, `app-green`)을 번갈아 쓴다.
-ALB·Target Group·nginx 는 그대로 두고, nginx 가 가리키는 칸만 바꾼다. 배포 스크립트는 `backend/deploy/blue-green.sh`
-하나를 두 환경이 같이 쓰고, `DEPLOY_ENV` 로 compose 파일과 컨테이너 이름만 달라진다.
+운영 워크플로는 기존 방식을 유지한다. 아래 dev 열은 이전 구성 기록이며 개발 워크플로에서 호출하지 않는다.
 
 | | prod | dev |
 | --- | --- | --- |
@@ -371,8 +369,7 @@ ALB·Target Group·nginx 는 그대로 두고, nginx 가 가리키는 칸만 바
 | nginx 컨테이너 | `sssok-nginx` | `sssok-nginx-dev` |
 | 블루-그린 이전 단일 앱 | `sssok-app` | `sssok-app-dev` |
 
-배포 방식을 바꾸는 PR(스크립트·compose·nginx)은 develop 에 머지되면 dev 에서 먼저 실행된다. dev 배포 잡이
-성공하고 `status` 가 기대한 칸을 가리키는지 확인한 뒤에 운영으로 승격한다.
+개발 이미지 게시 결과만으로 운영 배포를 판단하지 않는다. 운영 승격 전 배포 스크립트와 프록시를 별도로 검증한다.
 
 ```mermaid
 sequenceDiagram
@@ -455,7 +452,7 @@ curl -i http://localhost/health
 
 ### 파이프라인이 읽는 값
 
-`deploy-dev.yml`·`deploy-prod.yml` 의 "버전 정보 읽기" 스텝이 기준 파일을 그대로 읽는다.
+개발과 운영 워크플로는 빌드할 때 버전 기준 파일을 읽는다.
 
 | 값 | 출처 |
 | --- | --- |
