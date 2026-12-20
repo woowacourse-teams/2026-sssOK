@@ -122,8 +122,8 @@ jobs:
           [[ "$GITHUB_SHA" =~ ^[0-9a-f]{40}$ ]] || exit 1
           [[ "$INSTANCE_ID" =~ ^i-[0-9a-f]{17}$ ]] || exit 1
           # 같은 커밋의 재실행은 버전 응답만으로 새 이미지의 배포 성공을 구분할 수 없다.
-          current=$(curl -fsS --max-time 8 https://dev-api.ssssok.com/version | jq -er '.gitSha')
-          if [[ "$current" == "$GITHUB_SHA" ]]; then
+          if current=$(curl -fsS --max-time 8 https://dev-api.ssssok.com/version | jq -er '.gitSha') &&
+             [[ "$current" == "$GITHUB_SHA" ]]; then
             echo "Revision already live. Skipping replacement." >> "$GITHUB_STEP_SUMMARY"
             exit 0
           fi
