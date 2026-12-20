@@ -233,7 +233,9 @@ Grafana 포트는 계속 `127.0.0.1:3000:3000`으로 유지한다. 롤백할 때
 
 ## 개발 이미지 게시와 검증
 
-백엔드 변경 또는 `deploy-dev.yml` 변경이 develop에 병합되면 GitHub 호스팅 러너가 ARM64 이미지를 게시한다.
+develop에 [개발 워크플로](../../.github/workflows/deploy-dev.yml)의 `on.push.paths`에 해당하는 변경이 병합되면 GitHub 호스팅 러너가 ARM64 이미지를 게시한다.
+예를 들어 `backend/nginx.conf`, 백엔드 Markdown 문서, 중앙 모니터링 설정만 바뀌면 게시하지 않는다.
+`deploy-dev.yml` 자체의 변경은 게시 대상이다.
 기존 서버는 현재 버전을 유지한다. 수동 실행도 develop에서만 게시하며 두 앱을 번갈아 실행하지 않는다.
 실제 서비스 교체는 별도 승인 후 앱 한 개로 진행한다. 교체 중에는 요청을 처리하지 못할 수 있다.
 
