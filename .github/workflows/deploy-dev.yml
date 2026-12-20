@@ -1,4 +1,4 @@
-name: Backend Dev ECR Publish and SSM Verification
+name: Backend Dev Single App Deployment
 
 on:
   push:
@@ -19,7 +19,7 @@ on:
       - '.github/workflows/deploy-dev.yml'
   workflow_dispatch:
 
-# 기존 서버에 접근하지 않는다. 서비스 교체는 검증과 별도로 승인한다.
+# 기존 서버에 접근하지 않는다. 이미지 검증과 스키마 비교 후 개발 앱 하나만 교체한다.
 concurrency:
   group: dev-ecr-validation
   cancel-in-progress: false
@@ -94,11 +94,11 @@ jobs:
           printf 'digest=%s\n' "$remote" >> "$GITHUB_OUTPUT"
 
   request-verification:
-    name: Request EC2 image verification (no rollout)
+    name: Verify image and deploy the development app
     needs: publish
     if: vars.DEV_SSM_VERIFY_ENABLED == 'true'
     runs-on: ubuntu-latest
-    timeout-minutes: 5
+    timeout-minutes: 16
     permissions:
       id-token: write
     steps:
@@ -111,7 +111,7 @@ jobs:
           mask-aws-account-id: true
           role-duration-seconds: 900
 
-      - name: Submit pinned image to the verification document
+      - name: Deploy pinned image and check the public revision
         shell: bash
         env:
           DIGEST: ${{ needs.publish.outputs.digest }}
@@ -121,12 +121,34 @@ jobs:
           [[ "$DIGEST" =~ ^sha256:[0-9a-f]{64}$ ]] || exit 1
           [[ "$GITHUB_SHA" =~ ^[0-9a-f]{40}$ ]] || exit 1
           [[ "$INSTANCE_ID" =~ ^i-[0-9a-f]{17}$ ]] || exit 1
+          # 같은 커밋의 재실행은 버전 응답만으로 새 이미지의 배포 성공을 구분할 수 없다.
+          current=$(curl -fsS --max-time 8 https://dev-api.ssssok.com/version | jq -er '.gitSha')
+          if [[ "$current" == "$GITHUB_SHA" ]]; then
+            echo "Revision already live. Skipping replacement." >> "$GITHUB_STEP_SUMMARY"
+            exit 0
+          fi
           command_id=$(aws ssm send-command \
             --instance-ids "$INSTANCE_ID" \
             --document-name ssssok-deploy-backend-dev \
-            --parameters "Digest=$DIGEST,Revision=$GITHUB_SHA" \
+            --parameters "Digest=$DIGEST,Revision=$GITHUB_SHA,Mode=rollout" \
             --timeout-seconds 120 --query Command.CommandId --output text)
           [[ "$command_id" =~ ^[0-9a-f-]{36}$ ]] || exit 1
-          # 전용 역할은 명령을 접수할 수 있지만 다른 명령의 실행 결과를 읽을 수 없다.
-          printf 'SSM request accepted. Check Run Command for completion. No rollout.\n\n- Command ID %s\n- Revision %s\n' \
-            "$command_id" "$GITHUB_SHA" >> "$GITHUB_STEP_SUMMARY"
+          printf 'SSM command %s, expected revision %s\n' "$command_id" "$GITHUB_SHA" >> "$GITHUB_STEP_SUMMARY"
+          # 다른 명령의 출력을 읽을 권한 없이 공개 API에서 버전과 연속 응답을 확인한다.
+          matches=0
+          for attempt in {1..80}; do
+            if curl -fsS --max-time 4 -H 'Cache-Control: no-cache' \
+              "https://dev-api.ssssok.com/version?run=$GITHUB_RUN_ID&attempt=$attempt" |
+              jq -e --arg sha "$GITHUB_SHA" '.gitSha == $sha' >/dev/null; then
+              matches=$((matches + 1))
+              if (( matches >= 3 )); then
+                echo "Public revision confirmed. SSM command $command_id" >> "$GITHUB_STEP_SUMMARY"
+                exit 0
+              fi
+            else
+              matches=0
+            fi
+            sleep 6
+          done
+          echo "::error::Expected revision not observed. Check SSM command $command_id."
+          exit 1
