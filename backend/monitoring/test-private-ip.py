@@ -67,7 +67,7 @@ class PrivateIPTest(unittest.TestCase):
         # 파일을 직접 배치하는 두 구성만 검사한다. 신규 개발 워크플로는 ECR에 게시한다.
         workflows = {
             'dev': 'docs/deployment/archive/dev-blue-green/deploy-dev.yml.txt',
-            'prod': '.github/workflows/deploy-prod.yml',
+            'prod': 'docs/deployment/archive/prod-blue-green/deploy-prod.yml.txt',
         }
         for environment, path in workflows.items():
             with self.subTest(environment=environment):

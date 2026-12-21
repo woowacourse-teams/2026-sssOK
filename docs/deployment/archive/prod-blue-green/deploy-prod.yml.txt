@@ -85,7 +85,7 @@ jobs:
           # QEMU 에뮬레이션 비용 없이 두 아키텍처 모두 빠르게 빌드된다.
           platforms: linux/amd64,linux/arm64
           # 여기서는 변하지 않는 커밋 SHA 태그만 올린다.
-          # backend-v*·release-v*·latest 는 "지금 운영에 나가 있는 이미지"를 가리키는 별칭이라,
+          # backend-v*, release-v*, latest 는 "지금 운영에 나가 있는 이미지"를 가리키는 별칭이라,
           # 헬스체크가 성공한 뒤 별도 잡에서 붙인다 — 배포가 실패해 롤백됐는데 별칭만 새 이미지를
           # 가리키면 레지스트리가 운영 상태를 잘못 알려주게 된다.
           tags: ${{ steps.meta.outputs.image }}
@@ -175,7 +175,7 @@ jobs:
           bash monitoring/check-prod-node.sh
 
       - name: 중앙 Loki 수신 확인 (앱 배포와 별도)
-        # 중앙 장애 때문에 정상 앱의 배포 결과·버전 태그를 되돌리지 않는다.
+        # 중앙 장애 때문에 정상 앱의 배포 결과, 버전 태그를 되돌리지 않는다.
         continue-on-error: true
         env:
           DEPLOY_PATH: ${{ secrets.DEPLOY_PATH }}
@@ -193,7 +193,7 @@ jobs:
             echo "::warning::중앙 Loki 수신 실패: HTTP $status. 앱 배포는 유지합니다."
             exit 1
           fi
-          echo '중앙 Loki 시험 로그 수신 확인 (실제 Alloy 로그 전송·조회는 별도 검증)'
+          echo '중앙 Loki 시험 로그 수신 확인 (실제 Alloy 로그 전송, 조회는 별도 검증)'
 
   alias:
     name: 이미지 버전 별칭 발행
@@ -271,7 +271,7 @@ jobs:
           git config user.email 'github-actions[bot]@users.noreply.github.com'
 
           # 이미 있으면 이번 배포 커밋을 가리키는지 확인하고, 없을 때만 만든다.
-          # 태그·릴리스를 각각 판정하므로 일부만 만들어진 상태에서 재실행하면 나머지가 채워진다.
+          # 태그, 릴리스를 각각 판정하므로 일부만 만들어진 상태에서 재실행하면 나머지가 채워진다.
           MISMATCH=0
           ensure_tag() {
             TAG="$1"

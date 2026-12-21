@@ -25,3 +25,40 @@ Tempfile.create('summary') do |file|
   end
 end
 puts 'Workflow and six SSM request cases passed'
+
+jobs = flow.fetch('jobs')
+raise if File.exist?(File.join(__dir__, '../workflows/deploy-prod.yml'))
+raise if jobs['publish']['if'].include?('finalize')
+raise unless jobs['confirm']['needs'] == 'request-verification'
+raise unless jobs['confirm']['if'].include?("inputs.mode == 'rollout'")
+raise unless jobs['confirm']['if'].include?("vars.PROD_CONFIRMED_SHA == github.sha")
+raise if jobs['confirm']['if'].include?("inputs.mode == 'verify'")
+raise unless jobs['tag']['needs'] == 'confirm' && jobs['tag']['if'].include?("needs.confirm.result == 'success'")
+raise unless jobs.select { |_, job| job.dig('permissions', 'contents') == 'write' }.keys == ['tag']
+
+check = File.read(File.join(__dir__, 'confirm-prod.sh')).sub('{1..65}', '{1..5}')
+mock = <<~'SH'
+  sleep() { :; }
+  curl() {
+    case "$*" in
+      *"/health?"*)
+        [[ "$CASE" != down ]] || return 22
+        echo '{"status":"UP"}'
+        ;;
+      *"/version?"*)
+        sha="$GITHUB_SHA"
+        if [[ "$CASE" == stale || ( "$CASE" == interrupted && "$*" == *"probe=3" ) ]]; then
+          sha=old
+        fi
+        printf '{"gitSha":"%s"}\n' "$sha"
+        ;;
+      *) return 1 ;;
+    esac
+  }
+SH
+%w[healthy stale down interrupted].each do |scenario|
+  env = {'GITHUB_SHA'=>'c'*40, 'GITHUB_RUN_ID'=>'10', 'GITHUB_RUN_ATTEMPT'=>'1', 'CASE'=>scenario}
+  _, _, status = Open3.capture3(env, 'bash', '-c', mock + check)
+  raise scenario unless status.success? == (scenario == 'healthy')
+end
+puts 'Release dependencies and four live response cases passed'
