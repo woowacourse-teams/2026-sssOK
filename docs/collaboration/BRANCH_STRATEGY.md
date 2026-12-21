@@ -79,7 +79,7 @@ hotfix/be-#50-critical-bug   ─ 배포 후 긴급 수정 (main에서 분기)
    (**merge commit 사용** — 릴리즈 단위 이력 보존이 목적이라 squash 아님)
 2. `main`이 안정적이라 판단되면 `main → deploy` PR 생성
 3. 두 PR 모두 이미 리뷰된 코드이므로 재리뷰 없이 담당자(또는 당번)가 머지
-4. `deploy` 머지 시 CD 파이프라인(`deploy-prod.yml`) 트리거 → AWS 운영 서버 자동 배포
+4. deploy 병합 후 prod-single.yml을 수동 실행한다. verify는 검증만 요청하며 rollout은 승인 후 앱을 교체한다. 공개 응답 확인 뒤 태그를 생성한다.
 
 ### 긴급 수정 (hotfix)
 

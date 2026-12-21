@@ -9,15 +9,15 @@ flowchart LR
     DD -. 선택 .-> DE[SSM 이미지 검증]
     D -->|릴리즈 PR| M[main]
     M -->|운영 배포 PR| P[deploy]
-    P --> PD[Backend Prod Deploy]
-    PD --> PE[prod EC2\nself-hosted runner]
-    PE --> R2[(RDS: sssok)]
+    P -. 수동 실행 .-> PD[Backend Prod ECR Single App]
+    PD --> PE[ECR 및 SSM 단일 앱 교체]
+    PE --> R2[(PostgreSQL)]
 ```
 
 - 개발은 GitHub 호스팅 러너에서 ECR에 게시하고 선택적으로 SSM 이미지 검증을 요청한다.
   태그는 `dev-<커밋 SHA>-<실행 ID>-<시도 번호>`다. 이 단계에서는 앱이나 DB를 변경하지 않는다.
 - 개발 서버는 단일 앱 교체를 별도 승인한다. [기존 Blue/Green 워크플로와 복구 절차](archive/dev-blue-green/README.md)는 실행 경로 밖에 둔다.
-- 운영은 자체 러너와 Blue/Green 방식을 유지한다. 운영 이미지 태그 기준은 아래 버전과 릴리스 태그 절을 참고한다.
+- 운영은 [단일 앱 절차](PROD_SINGLE.md)를 따른다. 아래 자체 러너와 슬롯 관련 내용은 [이전 배포 보관본](archive/prod-blue-green/deploy-prod.yml.txt)에만 해당한다.
 - 위 그림은 백엔드 경로다. 프론트엔드는 GitHub Actions 를 거치지 않고 AWS CodePipeline 이
   `deploy` 브랜치를 받아 S3 에 올린다 — [프론트엔드 배포](#프론트엔드-배포) 참고.
 
@@ -351,8 +351,7 @@ Nginx 는 중지·비활성화돼 있어야 한다 (배포 잡의 "호스트 Ngi
 gh pr create --base deploy --head main --title "deploy: 운영 배포" --body "main 최신 반영"
 ```
 
-이 PR이 머지되면 `backend/**` 변경이 있을 때 워크플로가 자동 실행된다. 변경이 없을 때는 Actions 탭에서
-`Backend Prod Deploy` → `Run workflow` 로 수동 실행한다.
+이 변경이 deploy에 포함되면 백엔드 자동 배포는 실행되지 않는다. [수동 검증과 교체 절차](PROD_SINGLE.md)를 따른다.
 
 승격 PR을 만들기 전에 릴리스 준비 PR에서 통합 릴리스와 필요한 서비스 버전을 올린다. 백엔드
 버전은 작업 PR에서 누적한 버전 의도를 집계해 한 번 반영한다 — 자세한 기준은 아래에 정리돼 있다.
@@ -501,8 +500,7 @@ curl -s http://localhost/version
 
 ### 태그와 릴리스 생성
 
-`deploy-prod.yml` 의 `릴리스 태그 생성`·`이미지 버전 별칭 발행` 두 잡이 **운영 헬스체크까지
-성공한 뒤에만** 실행된다. 배포가 실패해 롤백되면 태그도 별칭도 움직이지 않는다.
+prod-single.yml에서 공개 상태와 배포 커밋을 확인한 뒤에만 태그를 생성한다. verify는 태그를 생성하지 않는다.
 
 **git 태그와 GitHub Release**
 
@@ -522,14 +520,7 @@ curl -s http://localhost/version
 **이번 배포 커밋을 가리키는지 검증**하고, 다른 커밋을 가리키면 잡을 실패시킨다 — 버전을 올리지
 않고 배포했다는 뜻이라 조용히 넘어가면 릴리스 이력이 실제 배포와 어긋난다.
 
-**이미지 별칭 태그**
-
-`backend-v*`·`release-v*`·`latest` 는 "지금 운영에 나가 있는 이미지"를 가리키는 별칭이다.
-빌드 단계에서는 커밋 SHA 태그만 올리고, 헬스체크가 성공한 뒤 `docker buildx imagetools create`
-로 같은 매니페스트에 이름만 더 붙인다. 배포가 실패하면 별칭은 직전 이미지에 그대로 남는다.
-
-이 잡은 백엔드 배포 워크플로 안에 있으므로, 프론트엔드만 바뀐 릴리스에서는 Actions 탭의
-`Backend Prod Deploy` → `Run workflow` 로 수동 실행해 태그를 만든다.
+신규 ECR은 고정 지문으로 식별한다. 이전 GHCR 별칭은 갱신하지 않는다.
 
 ### 배포 실패·롤백 시
 
@@ -626,14 +617,7 @@ flowchart LR
 
 ### 태그
 
-`frontend-v*` 태그는 프론트엔드 파이프라인이 아니라 `deploy-prod.yml` 이 찍는다
-([태그와 릴리스 생성](#태그와-릴리스-생성)). 그래서 두 가지를 알고 있어야 한다.
-
-- **프론트엔드만 바뀐 배포**에서는 워크플로가 돌지 않아 태그와 Release 가 생기지 않는다.
-  CodePipeline 배포가 끝난 것을 확인한 뒤 Actions 탭의 `Backend Prod Deploy` → `Run workflow`
-  로 수동 실행한다. 백엔드도 같은 코드로 한 번 더 배포되지만 동작은 바뀌지 않는다.
-- 태그는 백엔드 헬스체크 성공 기준으로 찍히므로, 프론트엔드 배포가 실패해도 `frontend-v*` 태그는
-  생길 수 있다. 태그가 있다고 프론트엔드가 떠 있다고 단정하지 말고 아래 방법으로 확인한다.
+프론트 변경이 포함된 릴리스도 CodePipeline 결과를 먼저 확인한다. 백엔드가 동일한 deploy 커밋을 응답해야 prod-single.yml이 릴리스 태그를 생성한다.
 
 ### 현재 배포된 버전 확인
 
@@ -719,7 +703,7 @@ git·PR 을 거치지 않아 몇 분 안에 끝난다. AWS 콘솔 권한이 필�
    다음 PATCH(1.3.1)로 올리고, 루트 `VERSION` 도 PATCH 로 올린다. 이미 찍힌 문제 버전의 태그는
    지우지 않는다 ([배포 실패·롤백 시](#배포-실패롤백-시)).
 3. `hotfix → main`, `main → deploy` PR 을 머지하면 CodePipeline 이 새로 빌드해 배포한다.
-4. 프론트엔드만 바뀐 배포이므로 위 "태그" 절대로 `Backend Prod Deploy` 를 수동 실행해 태그를 만든다.
+4. 프론트엔드만 바뀐 배포이므로 위 "태그" 절대로 [운영 단일 앱 절차](PROD_SINGLE.md) 를 수동 실행해 태그를 만든다.
 5. hotfix 를 `develop` 에도 반영한다. 빠뜨리면 다음 릴리스에 문제 변경이 다시 실린다.
 
 ## DB 마이그레이션

@@ -65,7 +65,7 @@ SSM 검증은 선택 사항이다. 기존 서버에 자동 배포하지 않는�
    (merge commit 사용, 릴리즈 단위 이력 보존 목적 — squash 아님)
 2. `main` 이 안정적이라고 판단되면 `main → deploy` PR을 만든다
 3. 두 PR 모두 이미 리뷰된 코드이므로 재리뷰 없이 담당자가 머지한다
-4. `deploy` 머지가 CD 파이프라인을 트리거해 실제 운영 서버(`deploy-prod.yml`)에 배포된다
+4. deploy 병합 후 prod-single.yml을 수동 실행한다. verify는 검증만 요청하며 rollout은 승인 후 앱을 교체한다. 공개 응답 확인 뒤 태그를 생성한다.
 
 **버전**: 통합 릴리스 버전(루트 `VERSION`)·백엔드(`backend/gradle.properties`)·프론트엔드
 (`frontend/package.json`)를 따로 관리한다. 백엔드 작업 PR은 이슈별 버전 의도를 남긴다. 동일 이슈의 후속 PR은 대상 브랜치에 남아 있는

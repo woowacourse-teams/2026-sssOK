@@ -5,10 +5,10 @@ on:
     inputs:
       mode:
         type: choice
-        options: [verify, rollout]
+        options: [verify, rollout, finalize]
         default: verify
         required: true
-        description: Verify only or replace an active production app
+        description: Verify, replace the active app, or finalize a live revision
       revision:
         type: string
         required: true
@@ -46,6 +46,18 @@ jobs:
         with:
           distribution: temurin
           java-version: '21'
+
+      - name: Require current deploy head and a new revision for replacement
+        env:
+          GH_TOKEN: ${{ github.token }}
+          MODE: ${{ inputs.mode }}
+        run: |
+          set -euo pipefail
+          test "$(gh api "repos/$GITHUB_REPOSITORY/commits/deploy" --jq .sha)" = "$GITHUB_SHA"
+          if [[ "$MODE" == rollout ]]; then
+            current=$(curl -fsS --max-time 8 https://api.ssssok.com/version | jq -er '.gitSha')
+            [[ "$current" =~ ^[0-9a-f]{40}$ && "$current" != "$GITHUB_SHA" ]]
+          fi
 
       - name: Build ARM64 backend before AWS login
         shell: bash
@@ -94,8 +106,9 @@ jobs:
     name: Request production image verification or rollout
     needs: publish
     runs-on: ubuntu-latest
-    timeout-minutes: 16
+    timeout-minutes: 18
     permissions:
+      contents: read
       id-token: write
     steps:
       - name: Assume verification role
@@ -106,6 +119,11 @@ jobs:
           role-session-name: prod-verify-${{ github.run_id }}-${{ github.run_attempt }}
           mask-aws-account-id: true
           role-duration-seconds: 900
+
+      - name: Reject a stale build before sending SSM
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: test "$(gh api "repos/$GITHUB_REPOSITORY/commits/deploy" --jq .sha)" = "$GITHUB_SHA"
 
       - name: Submit pinned release to the new production host
         shell: bash
@@ -126,4 +144,129 @@ jobs:
             --timeout-seconds 120 --query Command.CommandId --output text)
           [[ "$command_id" =~ ^[0-9a-f-]{36}$ ]] || exit 1
           printf 'SSM command %s, expected revision %s\n' "$command_id" "$GITHUB_SHA" >> "$GITHUB_STEP_SUMMARY"
-          echo 'Request submitted only. Confirm Success in SSM before accepting this release.' >> "$GITHUB_STEP_SUMMARY"
+          echo 'Check the command ID in SSM. Submission alone does not confirm completion.' >> "$GITHUB_STEP_SUMMARY"
+
+  confirm:
+    needs: request-verification
+    if: >-
+      !cancelled() &&
+      github.repository == 'woowacourse-teams/2026-sssOK' &&
+      github.ref == 'refs/heads/deploy' && inputs.revision == github.sha &&
+      ((inputs.mode == 'rollout' && vars.PROD_SINGLE_ROLLOUT == 'true' &&
+        needs.request-verification.result == 'success') ||
+       (inputs.mode == 'finalize' && vars.PROD_CONFIRMED_SHA == github.sha &&
+        needs.request-verification.result == 'skipped'))
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+    permissions:
+      contents: read
+    steps:
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262
+        with:
+          persist-credentials: false
+      - name: Require three consecutive healthy responses from the new revision
+        run: bash .github/scripts/confirm-prod.sh
+
+  tag:
+    name: 릴리스 태그 생성
+    needs: confirm
+    if: "!cancelled() && needs.confirm.result == 'success'"
+    # 운영 헬스체크까지 성공한 뒤에만 찍는다. 배포가 실패하면 그 버전의 성공 태그는 남지 않는다.
+    runs-on: ubuntu-latest
+    permissions:
+      contents: write
+
+    steps:
+      - name: 코드 체크아웃
+        uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262
+        with:
+          # 직전 릴리스 태그와 비교해야 하므로 얕은 클론으로는 부족하다.
+          fetch-depth: 0
+
+      - name: Recheck deploy head and live revision before writing tags
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          set -euo pipefail
+          test "$(gh api "repos/$GITHUB_REPOSITORY/commits/deploy" --jq .sha)" = "$GITHUB_SHA"
+          bash .github/scripts/confirm-prod.sh
+
+      - name: 태그 및 릴리스 생성
+        env:
+          GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+        run: |
+          set -euo pipefail
+
+          RELEASE_VERSION="$(tr -d ' \t\r\n' < VERSION)"
+          BACKEND_VERSION="$(sed -n 's/^version=//p' backend/gradle.properties | tail -n 1 | tr -d ' \t\r')"
+          FRONTEND_VERSION="$(node -p "require('./frontend/package.json').version")"
+          RELEASE_TAG="release-v${RELEASE_VERSION}"
+
+          # 직전 통합 릴리스 이후 실제로 바뀐 서비스에만 서비스 태그를 만든다.
+          # 이번 릴리스 태그 자신은 비교 대상에서 뺀다 — 일부만 만들어진 채 실패한 뒤 재실행하면
+          # 자기 자신이 "직전 릴리스"로 잡혀 변경 없음으로 오판하게 된다.
+          PREVIOUS_RELEASE="$(git tag -l 'release-v*' --sort=-v:refname --merged "$GITHUB_SHA" | awk -v current="$RELEASE_TAG" '$0 != current && !seen++ {print}')"
+          changed() {
+            [ -z "$PREVIOUS_RELEASE" ] && return 0
+            local rc=0
+            git diff --quiet "$PREVIOUS_RELEASE" "$GITHUB_SHA" -- "$1" || rc=$?
+            if (( rc > 1 )); then exit "$rc"; fi
+            (( rc == 1 ))
+          }
+
+          git config user.name 'github-actions[bot]'
+          git config user.email 'github-actions[bot]@users.noreply.github.com'
+
+          # 이미 있으면 이번 배포 커밋을 가리키는지 확인하고, 없을 때만 만든다.
+          # 태그, 릴리스를 각각 판정하므로 일부만 만들어진 상태에서 재실행하면 나머지가 채워진다.
+          pending=()
+          MISMATCH=0
+          ensure_tag() {
+            TAG="$1"
+            if git rev-parse -q --verify "refs/tags/${TAG}" > /dev/null; then
+              TAGGED_SHA="$(git rev-list -n 1 "refs/tags/${TAG}")"
+              if [ "$TAGGED_SHA" != "$GITHUB_SHA" ]; then
+                echo "::error::${TAG} 가 이번 배포 커밋이 아니라 ${TAGGED_SHA} 를 가리킨다. 버전을 올리지 않고 배포했을 가능성이 높다."
+                MISMATCH=1
+                return
+              fi
+              echo "${TAG}: 이미 이번 배포 커밋을 가리킨다"
+              return
+            fi
+            pending+=("$TAG")
+          }
+
+          ensure_tag "$RELEASE_TAG"
+          changed backend/ && ensure_tag "backend-v${BACKEND_VERSION}"
+          changed frontend/ && ensure_tag "frontend-v${FRONTEND_VERSION}"
+
+          if [ "$MISMATCH" -ne 0 ]; then
+            echo "::error::태그가 이번 배포 커밋과 어긋나 릴리스 생성을 중단한다. 루트 VERSION 을 올렸는지 확인한다."
+            exit 1
+          fi
+
+          if (( ${#pending[@]} )); then
+            refs=()
+            for tag in "${pending[@]}"; do
+              git tag -a "$tag" -m "$tag" "$GITHUB_SHA"
+              refs+=("refs/tags/$tag")
+            done
+            git push --atomic origin "${refs[@]}"
+          fi
+
+          if gh release view "$RELEASE_TAG" > /dev/null 2>&1; then
+            echo "${RELEASE_TAG}: 릴리스가 이미 있다"
+            exit 0
+          fi
+
+          {
+            echo "통합 릴리스: ${RELEASE_VERSION}"
+            echo "프론트엔드: ${FRONTEND_VERSION}"
+            echo "백엔드: ${BACKEND_VERSION}"
+            echo "배포 커밋: ${GITHUB_SHA}"
+            echo
+            bash .github/scripts/release-notes.sh "$PREVIOUS_RELEASE" "$GITHUB_SHA"
+          } > release-notes.md
+
+          gh release create "$RELEASE_TAG" --title "$RELEASE_TAG" --notes-file release-notes.md
+          echo "${RELEASE_TAG}: 릴리스 생성"
