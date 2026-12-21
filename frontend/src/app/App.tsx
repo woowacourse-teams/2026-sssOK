@@ -1,3 +1,4 @@
+// 개발 서버 이전 후 CI/CD 동작 확인(#970)
 import { useState } from "react";
 import { QueryClient, QueryClientProvider } from "@tanstack/react-query";
 import { ReactQueryDevtools } from "@tanstack/react-query-devtools";
