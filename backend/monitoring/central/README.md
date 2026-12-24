@@ -479,16 +479,19 @@ OIDC 역할은 develop 브랜치에 연결되며 전용 문서 `ssssok-central-c
 
 ### 실제 배포 선택
 
-먼저 verify 모드로 비교 결과와 배포 파일의 SHA-256을 확인한다.
-실제 적용은 같은 커밋을 선택하고 deploy 모드로 실행한다. 저장소 변수 `CENTRAL_ROLLOUT_ENABLED`가
-`true`이고, develop만 허용하는 `central-production` 환경의 독립적인 검토자 승인과
-중앙 서버의 해당 해시 1회 승인이 있어야 한다. 환경에는 `CENTRAL_ROLLOUT_ROLE_ARN`을 등록한다.
+처음 한 번은 `central-production` 환경에 develop 브랜치 제한과 필수 검토자를 설정하고 본인 승인과 관리자 우회를 차단한다.
+환경 Secret `CENTRAL_ROLLOUT_ROLE_ARN`과 저장소 변수 `CENTRAL_ROLLOUT_ENABLED=true`는 인프라 준비 후 등록한다.
+
+Actions에서 develop을 선택하고 deploy를 실행한다. 같은 실행에서 자동으로 파일을 만들고 서버와 비교한다.
+검토자가 요약과 변경 내용을 확인한 뒤 Review deployments에서 한 번 승인하면 배포가 시작된다.
+승인 내역이 없으면 AWS 배포 인증 전에 중단한다. 이전 승인을 재사용하지 않도록 실패 시 Run workflow로 새로 실행한다.
+서버 접속이나 수동 해시 등록은 필요 없다.
 
 검증과 같은 실행에서 생성한 설정 23개와 보고 프로그램 18개를 전용 비공개 버킷으로 보낸다.
 서버가 해시와 파일 목록을 확인하고 백업 후 설정을 교체한다. 중앙 서비스 재생성 중 관측이 잠시 중단될 수 있다.
 서버가 상태 검증을 마치고 DEPLOYED를 반환해야 성공이다. ROLLED_BACK은 이전 상태로 복구한 실패이며,
 RECOVERY_REQUIRED나 명령 결과 미확인 시 재시도 전에 인프라 담당자가 SSM 상태와 백업을 확인한다.
-실제 적용 전까지 배포 변수와 서버 승인을 비활성 상태로 유지한다.
+
 
 ## 대시보드 자동 등록 (2026-10-13)
 

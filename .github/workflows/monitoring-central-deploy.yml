@@ -39,6 +39,11 @@ jobs:
           ref: ${{ github.sha }}
           fetch-depth: 0
           persist-credentials: false
+      - name: 이전 배포 승인 재사용 차단
+        if: inputs.mode == 'deploy' && github.run_attempt != '1'
+        run: |
+          echo "::error::Run workflow로 새 배포를 시작하세요."
+          exit 1
       - name: 잠긴 배포 요청 거부
         if: inputs.mode == 'deploy' && vars.CENTRAL_ROLLOUT_ENABLED != 'true'
         run: |
@@ -120,7 +125,7 @@ jobs:
 
   deploy:
     needs: [validate, compare]
-    if: inputs.mode == 'deploy' && github.ref == 'refs/heads/develop' && vars.CENTRAL_ROLLOUT_ENABLED == 'true'
+    if: inputs.mode == 'deploy' && github.run_attempt == '1' && github.ref == 'refs/heads/develop' && vars.CENTRAL_ROLLOUT_ENABLED == 'true'
     environment: central-production
     runs-on: ubuntu-24.04
     timeout-minutes: 72
@@ -129,6 +134,17 @@ jobs:
       actions: read
       id-token: write
     steps:
+      - name: 이번 실행의 GitHub 환경 승인 기록 확인
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          set -euo pipefail
+          gh api "repos/$GITHUB_REPOSITORY/actions/runs/$GITHUB_RUN_ID/approvals" |
+            jq -e --arg actor "$GITHUB_ACTOR" '
+              any(.[]; .state == "approved" and (.user.login | type == "string")
+                and .user.login != $actor
+                and any(.environments[]; .name == "central-production"))
+            ' >/dev/null || { echo "::error::GitHub 환경 승인 기록을 확인하지 못했습니다."; exit 1; }
       - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262
         with:
           persist-credentials: false
