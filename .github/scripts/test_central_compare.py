@@ -12,18 +12,24 @@ def response(value, error=""):
 
 class CentralTest(unittest.TestCase):
     def setUp(self):
-        self.match = dict.fromkeys(central.FILES, "match")
+        self.match = dict.fromkeys(central.FILES + central.CHECKS, "match")
         self.commit = "a" * 40
         self.instance = "i-" + "1" * 17
 
     def test_summary(self):
         self.assertEqual(central.report(self.match, self.commit)[1], 0)
-        self.match.update({central.EXTRA: "server-only", central.FILES[0]: "different",
+        self.match.update({central.CHECKS[0]: "different", central.FILES[0]: "different",
                            central.FILES[1]: "missing"})
         text, count = central.report(self.match, self.commit)
         self.assertEqual(count, 3)
         self.assertIn("서버에 없음", text)
-        self.assertIn("서버에만 있음", text)
+        self.assertIn("targets", text)
+
+    def test_idle_mcp(self):
+        self.match["mcp-logs"] = "no-series"
+        text, count = central.report(self.match, self.commit)
+        self.assertEqual(count, 0)
+        self.assertIn("전송 여부 미확인", text)
 
     def test_reject_untrusted_output(self):
         for invalid in [{}, {**self.match, ".env": "match"}, {**self.match, central.FILES[0]: "raw"}]:
@@ -54,7 +60,7 @@ class CentralTest(unittest.TestCase):
 
     def test_invalid_commit(self):
         with self.assertRaises(ValueError):
-            central.manifest("develop")
+            central.package("develop")
 
 
 if __name__ == "__main__":

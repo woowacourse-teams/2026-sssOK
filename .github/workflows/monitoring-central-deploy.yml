@@ -58,14 +58,22 @@ jobs:
           echo "중앙 CI 성공 확인: $CI_RUN (commit=$DEPLOY_COMMIT)"
       - name: 비교 로직 테스트
         run: python3 .github/scripts/test_central_compare.py
-      - name: 허용한 파일의 해시만 준비
+      - name: 마이그레이션 배포 후보 생성
         id: files
         env:
           COMMIT: ${{ steps.commit.outputs.sha }}
         run: |
           set -euo pipefail
-          manifest=$(python3 .github/scripts/central_compare.py manifest "$COMMIT")
+          manifest=$(python3 .github/scripts/central_compare.py manifest "$COMMIT" "$RUNNER_TEMP/central-release")
           echo "manifest=$manifest" >> "$GITHUB_OUTPUT"
+
+      - name: 환경값 없는 배포 후보 보관
+        uses: actions/upload-artifact@v4
+        with:
+          name: central-${{ steps.commit.outputs.sha }}-${{ github.run_attempt }}
+          path: ${{ runner.temp }}/central-release
+          if-no-files-found: error
+          retention-days: 7
 
   compare:
     name: 중앙 서버 설정 차이 확인

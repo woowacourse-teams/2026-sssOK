@@ -1,0 +1,70 @@
+global:
+  external_labels: {cluster: sssok-8545}
+  scrape_interval: 15s
+  evaluation_interval: 15s
+
+rule_files:
+  - /etc/prometheus/rules.yml
+
+alerting:
+  alertmanagers:
+    - static_configs:
+        - targets: [alertmanager:9093]
+
+scrape_configs:
+  - job_name: prometheus
+    static_configs:
+      - targets: [prometheus:9090]
+        labels: &central
+          environment: monitoring
+          server: monitoring
+  - job_name: alertmanager
+    static_configs:
+      - targets: [alertmanager:9093]
+        labels: *central
+  - job_name: loki
+    static_configs:
+      - targets: [loki:3100]
+        labels: *central
+  - job_name: grafana
+    static_configs:
+      - targets: [grafana:3000]
+        labels: *central
+  - job_name: node
+    static_configs:
+      - targets: [node-exporter:9100]
+        labels: *central
+      - targets: [@DEV@:19100]
+        labels:
+          environment: dev
+          server: dev
+      - targets: [@PROD@:19100]
+        labels:
+          environment: prod
+          server: prod
+      - targets: [@MCP@:19100]
+        labels:
+          environment: mcp
+          server: mcp
+      - targets: [@DEV_DB@:19100]
+        labels: {environment: dev, server: dev-db}
+      - targets: [@PROD_DB@:19100]
+        labels: {environment: prod, server: prod-db}
+  - job_name: sssok-backend
+    metrics_path: /app-metrics
+    static_configs:
+      - targets: [@DEV@:19100]
+        labels: {environment: dev, server: dev}
+      - targets: [@PROD@:19100]
+        labels: {environment: prod, server: prod}
+  - job_name: tempo
+    static_configs:
+      - targets: [sssok-tempo:3200]
+        labels: {environment: monitoring, server: monitoring}
+  - job_name: alloy
+    metrics_path: /alloy-metrics
+    static_configs:
+      - targets: [@DEV@:19100]
+        labels: {environment: dev, server: dev}
+      - targets: [@PROD@:19100]
+        labels: {environment: prod, server: prod}

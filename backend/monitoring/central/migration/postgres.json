@@ -1,0 +1,77 @@
+{
+  "links": [
+    {
+      "includeVars": false,
+      "keepTime": true,
+      "targetBlank": false,
+      "title": "서버 개요",
+      "type": "link",
+      "url": "/d/sssok-host-overview/sssok-host-overview"
+    }
+  ],
+  "refresh": "30s",
+  "schemaVersion": 39,
+  "tags": [
+    "sssok-db"
+  ],
+  "templating": {
+    "list": [
+      {
+        "allValue": "prod-db|dev-db",
+        "current": {
+          "text": "All",
+          "value": "$__all"
+        },
+        "includeAll": true,
+        "label": "데이터베이스",
+        "multi": false,
+        "name": "db",
+        "options": [
+          {
+            "selected": true,
+            "text": "All",
+            "value": "$__all"
+          },
+          {
+            "selected": false,
+            "text": "prod-db",
+            "value": "prod-db"
+          },
+          {
+            "selected": false,
+            "text": "dev-db",
+            "value": "dev-db"
+          }
+        ],
+        "query": "prod-db,dev-db",
+        "type": "custom"
+      }
+    ]
+  },
+  "time": {
+    "from": "now-3h",
+    "to": "now"
+  },
+  "title": "sssOK PostgreSQL",
+  "uid": "sssok-postgres",
+  "panels": [
+    {"datasource": {"type": "prometheus", "uid": "prometheus"}, "fieldConfig": {"defaults": {"unit": "short"}, "overrides": []}, "gridPos": {"h": 7, "w": 8, "x": 0, "y": 0}, "id": 1, "targets": [{"expr": "sssok_pg_connections{server=~\"${db:regex}\"}", "legendFormat": "{{server}} {{device}}", "refId": "A"}], "title": "Connections", "type": "timeseries"},
+    {"datasource": {"type": "prometheus", "uid": "prometheus"}, "fieldConfig": {"defaults": {"unit": "percent"}, "overrides": []}, "gridPos": {"h": 7, "w": 8, "x": 8, "y": 0}, "id": 2, "targets": [{"expr": "100 * sssok_pg_connections{server=~\"${db:regex}\"} / sssok_pg_max_connections{server=~\"${db:regex}\"}", "legendFormat": "{{server}} {{device}}", "refId": "A"}], "title": "Connection use", "type": "timeseries"},
+    {"datasource": {"type": "prometheus", "uid": "prometheus"}, "fieldConfig": {"defaults": {"unit": "short"}, "overrides": []}, "gridPos": {"h": 7, "w": 8, "x": 16, "y": 0}, "id": 3, "targets": [{"expr": "sssok_pg_active{server=~\"${db:regex}\"}", "legendFormat": "{{server}} {{device}}", "refId": "A"}], "title": "Active sessions", "type": "timeseries"},
+    {"datasource": {"type": "prometheus", "uid": "prometheus"}, "fieldConfig": {"defaults": {"unit": "ops"}, "overrides": []}, "gridPos": {"h": 7, "w": 8, "x": 0, "y": 7}, "id": 4, "targets": [{"expr": "rate(sssok_pg_commits_total{server=~\"${db:regex}\"}[5m]) + rate(sssok_pg_rollbacks_total{server=~\"${db:regex}\"}[5m])", "legendFormat": "{{server}} {{device}}", "refId": "A"}], "title": "Transactions per second", "type": "timeseries"},
+    {"datasource": {"type": "prometheus", "uid": "prometheus"}, "fieldConfig": {"defaults": {"unit": "ops"}, "overrides": []}, "gridPos": {"h": 7, "w": 8, "x": 8, "y": 7}, "id": 5, "targets": [{"expr": "rate(sssok_pg_rollbacks_total{server=~\"${db:regex}\"}[5m])", "legendFormat": "{{server}} {{device}}", "refId": "A"}], "title": "Rollbacks per second", "type": "timeseries"},
+    {"datasource": {"type": "prometheus", "uid": "prometheus"}, "fieldConfig": {"defaults": {"unit": "percent"}, "overrides": []}, "gridPos": {"h": 7, "w": 8, "x": 16, "y": 7}, "id": 6, "targets": [{"expr": "100 * rate(sssok_pg_blocks_hit_total{server=~\"${db:regex}\"}[5m]) / (rate(sssok_pg_blocks_hit_total{server=~\"${db:regex}\"}[5m]) + rate(sssok_pg_blocks_read_total{server=~\"${db:regex}\"}[5m]))", "legendFormat": "{{server}} {{device}}", "refId": "A"}], "title": "Cache hit ratio", "type": "timeseries"},
+    {"datasource": {"type": "prometheus", "uid": "prometheus"}, "fieldConfig": {"defaults": {"unit": "short"}, "overrides": []}, "gridPos": {"h": 7, "w": 8, "x": 0, "y": 14}, "id": 7, "targets": [{"expr": "sssok_pg_lock_waiters{server=~\"${db:regex}\"}", "legendFormat": "{{server}} {{device}}", "refId": "A"}], "title": "Lock waiters", "type": "timeseries"},
+    {"datasource": {"type": "prometheus", "uid": "prometheus"}, "fieldConfig": {"defaults": {"unit": "short"}, "overrides": []}, "gridPos": {"h": 7, "w": 8, "x": 8, "y": 14}, "id": 8, "targets": [{"expr": "increase(sssok_pg_deadlocks_total{server=~\"${db:regex}\"}[5m])", "legendFormat": "{{server}} {{device}}", "refId": "A"}], "title": "Deadlocks in 5 minutes", "type": "timeseries"},
+    {"datasource": {"type": "prometheus", "uid": "prometheus"}, "fieldConfig": {"defaults": {"unit": "s"}, "overrides": []}, "gridPos": {"h": 7, "w": 8, "x": 16, "y": 14}, "id": 9, "targets": [{"expr": "sssok_pg_oldest_transaction_seconds{server=~\"${db:regex}\"}", "legendFormat": "{{server}} {{device}}", "refId": "A"}], "title": "Oldest transaction", "type": "timeseries"},
+    {"datasource": {"type": "prometheus", "uid": "prometheus"}, "fieldConfig": {"defaults": {"unit": "bytes"}, "overrides": []}, "gridPos": {"h": 7, "w": 8, "x": 0, "y": 21}, "id": 10, "targets": [{"expr": "sssok_pg_size_bytes{server=~\"${db:regex}\"}", "legendFormat": "{{server}} {{device}}", "refId": "A"}], "title": "DB size", "type": "timeseries"},
+    {"datasource": {"type": "prometheus", "uid": "prometheus"}, "fieldConfig": {"defaults": {"unit": "bytes"}, "overrides": []}, "gridPos": {"h": 7, "w": 8, "x": 8, "y": 21}, "id": 11, "targets": [{"expr": "sssok_pg_volume_available_bytes{server=~\"${db:regex}\"}", "legendFormat": "{{server}} {{device}}", "refId": "A"}], "title": "Free data storage", "type": "timeseries"},
+    {"datasource": {"type": "prometheus", "uid": "prometheus"}, "fieldConfig": {"defaults": {"unit": "Bps"}, "overrides": []}, "gridPos": {"h": 7, "w": 8, "x": 16, "y": 21}, "id": 12, "targets": [{"expr": "rate(sssok_pg_wal_bytes_total{server=~\"${db:regex}\"}[5m])", "legendFormat": "{{server}} {{device}}", "refId": "A"}], "title": "WAL generation", "type": "timeseries"},
+    {"datasource": {"type": "prometheus", "uid": "prometheus"}, "fieldConfig": {"defaults": {"unit": "percent"}, "overrides": []}, "gridPos": {"h": 7, "w": 8, "x": 0, "y": 28}, "id": 13, "targets": [{"expr": "100 * (1 - avg by(server)(rate(node_cpu_seconds_total{server=~\"${db:regex}\",mode=\"idle\"}[5m])))", "legendFormat": "{{server}} {{device}}", "refId": "A"}], "title": "CPU usage", "type": "timeseries"},
+    {"datasource": {"type": "prometheus", "uid": "prometheus"}, "fieldConfig": {"defaults": {"unit": "bytes"}, "overrides": []}, "gridPos": {"h": 7, "w": 8, "x": 8, "y": 28}, "id": 14, "targets": [{"expr": "node_memory_MemAvailable_bytes{server=~\"${db:regex}\"}", "legendFormat": "{{server}} {{device}}", "refId": "A"}], "title": "Available memory", "type": "timeseries"},
+    {"datasource": {"type": "prometheus", "uid": "prometheus"}, "fieldConfig": {"defaults": {"unit": "bytes"}, "overrides": []}, "gridPos": {"h": 7, "w": 8, "x": 16, "y": 28}, "id": 15, "targets": [{"expr": "(node_memory_SwapTotal_bytes{server=~\"${db:regex}\"} - node_memory_SwapFree_bytes{server=~\"${db:regex}\"}) and node_memory_SwapTotal_bytes{server=~\"${db:regex}\"}", "legendFormat": "{{server}} {{device}}", "refId": "A"}], "title": "Swap used", "type": "timeseries"},
+    {"datasource": {"type": "prometheus", "uid": "prometheus"}, "fieldConfig": {"defaults": {"unit": "iops"}, "overrides": []}, "gridPos": {"h": 7, "w": 8, "x": 0, "y": 35}, "id": 16, "targets": [{"expr": "rate(node_disk_reads_completed_total{server=~\"${db:regex}\",device=~\"nvme.*\"}[5m])", "legendFormat": "{{server}} {{device}}", "refId": "A"}], "title": "Read IOPS", "type": "timeseries"},
+    {"datasource": {"type": "prometheus", "uid": "prometheus"}, "fieldConfig": {"defaults": {"unit": "iops"}, "overrides": []}, "gridPos": {"h": 7, "w": 8, "x": 8, "y": 35}, "id": 17, "targets": [{"expr": "rate(node_disk_writes_completed_total{server=~\"${db:regex}\",device=~\"nvme.*\"}[5m])", "legendFormat": "{{server}} {{device}}", "refId": "A"}], "title": "Write IOPS", "type": "timeseries"},
+    {"datasource": {"type": "prometheus", "uid": "prometheus"}, "fieldConfig": {"defaults": {"unit": "s"}, "overrides": []}, "gridPos": {"h": 7, "w": 8, "x": 16, "y": 35}, "id": 18, "targets": [{"expr": "time() - sssok_pg_collected_seconds{server=~\"${db:regex}\"}", "legendFormat": "{{server}} {{device}}", "refId": "A"}], "title": "Sample age", "type": "timeseries"}
+  ]
+}

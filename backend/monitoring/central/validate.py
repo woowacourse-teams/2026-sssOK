@@ -63,8 +63,9 @@ def main():
     grafana = services['grafana']
     files = [v for v in grafana['volumes'] if v['target'].endswith('.json')]
     assert len(files) == 7, '대시보드 마운트는 7개여야 합니다'
+    files.append({'source': ROOT / 'migration/postgres.json', 'read_only': True})
     uids, expressions = set(), []
-    substitutions = {'${environment:regex}': 'dev|prod', '${destination:regex}': '.*',
+    substitutions = {'${server:regex}': 'prod|prod-db', '${db:regex}': 'prod-db', '${environment:regex}': 'dev|prod', '${destination:regex}': '.*',
                      '$__rate_interval': '5m', '$environment': 'dev', '$window': '5m'}
 
     def panels(items):
@@ -98,7 +99,7 @@ def main():
         check('prometheus', ['check', 'rules', '/tmp/queries.yml'], [(path, '/tmp/queries.yml')], '/bin/promtool')
     for script in ROOT.glob('*.sh'):
         run(['bash', '-n', str(script)])
-    print(f'중앙 Compose·서비스 설정·알림 시험·대시보드 7개 및 PromQL {len(expressions)}개 검사 통과')
+    print(f'중앙 설정, 알림, 대시보드 {len(files)}개와 PromQL {len(expressions)}개 검사 통과')
 
 
 if __name__ == '__main__':
