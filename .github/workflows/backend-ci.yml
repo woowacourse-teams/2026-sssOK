@@ -14,7 +14,9 @@ on:
       - '.github/scripts/*backend-version*.sh'
       - '.github/workflows/backend-ci.yml'
       - '.github/workflows/deploy-dev.yml'
-      - '.github/workflows/deploy-prod.yml'
+      - '.github/workflows/prod-single.yml'
+      - '.github/scripts/confirm-prod.sh'
+      - '.github/scripts/test-prod-single.rb'
 
 permissions:
   contents: read
@@ -52,7 +54,7 @@ jobs:
               - '!backend/docs/**'
               - '!**/*.md'
             monitoring:
-              - '{backend/monitoring/**,backend/deploy/**,backend/docker-compose*.yml,backend/nginx.conf,backend/.env*.example,.github/workflows/deploy-dev.yml,.github/workflows/deploy-prod.yml}'
+              - '{backend/monitoring/**,backend/deploy/**,backend/docker-compose*.yml,backend/nginx.conf,backend/.env*.example,.github/workflows/deploy-dev.yml,.github/workflows/prod-single.yml}'
               - '!backend/monitoring/central/**'
               - '!**/*.md'
             ci:
@@ -69,6 +71,9 @@ jobs:
         uses: actions/checkout@v4
         with:
           fetch-depth: 0
+
+      - name: 운영 배포 조건 검증
+        run: ruby .github/scripts/test-prod-single.rb
 
       - name: 백엔드 버전 도우미 테스트
         run: |

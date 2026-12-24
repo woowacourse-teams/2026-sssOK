@@ -1,0 +1,4 @@
+route:
+  receiver: sink
+receivers:
+  - name: sink

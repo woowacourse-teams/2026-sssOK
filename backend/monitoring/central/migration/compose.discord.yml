@@ -1,0 +1,5 @@
+services:
+  alertmanager:
+    volumes:
+      - ./discord/alertmanager.yml:/etc/alertmanager/alertmanager.yml:ro
+      - ./discord/central_discord_webhook:/run/secrets/central_discord_webhook:ro

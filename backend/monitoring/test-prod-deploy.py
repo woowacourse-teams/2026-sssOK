@@ -10,7 +10,7 @@ import textwrap
 import unittest
 
 ROOT = Path(__file__).resolve().parents[2]
-WORKFLOW = ROOT / '.github/workflows/deploy-prod.yml'
+WORKFLOW = ROOT / 'docs/deployment/archive/prod-blue-green/deploy-prod.yml.txt'
 PROBE = '      - name: 중앙 Loki 수신 확인 (앱 배포와 별도)'
 
 

@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-"""개발 서버가 운영과 같은 블루-그린 구조(두 칸·upstream.conf·배포 스크립트)인지 확인한다."""
+"""기존 개발 프록시 설정과 신규 개발 이미지 검증 경로를 확인한다."""
 import json
 import os
 from pathlib import Path
@@ -37,10 +37,10 @@ def compose_config(**extra_env):
 
 
 def render_template():
-    """개발 CD(compose 파일 배치 단계)와 같은 치환을 한다."""
-    workflow = WORKFLOW.read_text()
+    """보관한 개발 CD(compose 파일 배치 단계)와 같은 치환을 한다."""
+    workflow = (ROOT / 'docs/deployment/archive/dev-blue-green/deploy-dev.yml.txt').read_text()
     match = re.search(r"sed -e '([^']+)' -e '([^']+)'", workflow)
-    assert match, '개발 CD 에서 nginx 템플릿 치환 명령을 찾지 못했다'
+    assert match, '보관한 개발 CD 에서 nginx 템플릿 치환 명령을 찾지 못했다'
     result = subprocess.run(['sed', '-e', match.group(1), '-e', match.group(2), str(TEMPLATE)],
                             capture_output=True, text=True, check=True)
     return result.stdout
@@ -121,17 +121,19 @@ class DevBlueGreenTest(unittest.TestCase):
                             for v in alloy['volumes']))
         self.assertEqual(alloy['environment']['SSSOK_ENVIRONMENT'], 'dev')
 
-    def test_workflow_deploys_with_shared_blue_green_script(self):
+    def test_dev_workflow_does_not_switch_running_services(self):
         workflow = WORKFLOW.read_text()
-        self.assertIn('DEPLOY_ENV=dev bash deploy/blue-green.sh deploy', workflow)
-        self.assertIn('cp backend/deploy/blue-green.sh', workflow)
-        # 배포 스크립트만 바뀌어도 개발에서 먼저 돌아야 운영 전에 확인된다.
-        self.assertNotIn("'!backend/deploy/**'", workflow)
-        # 활성 칸 파일은 배포 스크립트만 쓴다.
-        self.assertNotRegex(workflow, r'(cp |> *)"?\$DEPLOY_PATH/nginx/upstream\.conf')
-        # 앱을 직접 재생성하던 이전 방식이 남아 있으면 두 칸 구조와 어긋난다.
-        self.assertNotIn('up -d app', workflow)
-        self.assertNotIn('localhost:8080', workflow)
+        for forbidden in ('blue-green.sh', 'self-hosted', 'DEPLOY_PATH', 'ghcr.io',
+                          'docker compose', 'AWS-RunShellScript', 'packages: write'):
+            self.assertNotIn(forbidden, workflow)
+
+    def test_ssm_verification_requires_opt_in_and_pinned_image(self):
+        workflow = WORKFLOW.read_text()
+        self.assertIn("if: vars.DEV_SSM_VERIFY_ENABLED == 'true'", workflow)
+        self.assertIn('test "$remote" = "$pushed"', workflow)
+        self.assertIn('needs.publish.outputs.digest', workflow)
+        self.assertIn('--document-name ssssok-deploy-backend-dev', workflow)
+        self.assertIn('Digest=$DIGEST,Revision=$GITHUB_SHA', workflow)
 
 
 if __name__ == '__main__':
