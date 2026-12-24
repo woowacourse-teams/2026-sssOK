@@ -449,53 +449,49 @@ develop 병합 또는 수동 실행 때 GitHub-hosted `ubuntu-latest`에서 검�
 - 경로 필터가 있는 별도 워크플로이므로 무관한 PR에는 실행되지 않는다. 저장소 필수 체크
   설정은 이번에 변경하지 않았다. 설정 검증 성공은 중앙 서버 배포 성공을 뜻하지 않는다.
 
-## 중앙 수동 CD (첫 실행 완료)
+## 중앙 수동 검증 및 배포
 
-사용자 확인: 중앙 `sssok-monitoring` 러너(ubuntu, Linux ARM64, `monitoring` 라벨)는
-서비스로 실행 중이며 GitHub Idle, Docker 접근, 배포 폴더 쓰기, 기존 `.env` 읽기를 확인했다.
-GitHub Environment `monitoring`과 해당 환경 변수 `DEPLOY_PATH=/home/ec2-user/monitoring`도 준비했다.
+1. GitHub Actions에서 Central Monitoring Deploy를 선택하고 실행 브랜치를 `develop`으로 지정한다.
+   기존 브랜치의 자체 러너 배포 절차는 사용하지 않는다.
+2. 커밋을 비우면 실행 시점의 develop에서 중앙 CI 대상 파일을 마지막으로 변경한 커밋을 선택한다.
+   특정 버전이 필요하면 develop에 포함된 40자리 소문자 SHA를 입력한다.
+   해당 SHA의 develop push 중앙 CI 성공 기록이 있어야 한다.
+3. 앱의 기본 설정과 `migration/` 설정으로 배포 후보를 만든다. 기존 배포 스크립트는 실행하지 않는다.
+   `central/`에는 중앙 Compose와 게이트웨이, Prometheus, Loki, Grafana, 알림 설정을 둔다.
+   `host/`에는 독립 HTTPS와 보고 서비스 설정을, `ops_report/`에는 보고 프로그램을 둔다.
+   워크플로는 주소를 치환하기 전의 후보를 7일간 보관한다. 비밀 파일은 포함하지 않는다.
+4. SSM에 설정 23개 해시만 보내고 실행 요약에서 파일 차이와 상태 9개를 확인한다.
+   PostgreSQL 화면은 Grafana API로 비교한다. 서버에 로그가 없는 경우 MCP 전송 성공 여부는 미확인으로 남긴다.
+   차이는 경고로 표시한다. 명령 실패, 시간 초과, 예상과 다른 결과 형식은 작업 실패로 처리한다.
 
-`monitoring-central-deploy.yml`은 수동 실행만 지원한다. 다음 절차는 저장소 반영 후 사용한다.
+### 신규 중앙 서버용 후보 검토
 
-1. 워크플로가 기본 브랜치에 있어야 GitHub에서 수동 실행할 수 있다.
-   [GitHub 수동 실행 문서](https://docs.github.com/en/actions/how-tos/manage-workflow-runs/manually-run-a-workflow).
-   실행 브랜치는 develop 또는 main이며, 입력 `commit`은 develop에 포함된 전체 40자리 SHA다.
-2. GitHub-hosted 러너가 해당 SHA를 checkout하고 **동일 SHA의 develop push 중앙 CI 성공 기록**을 확인한다.
-   PR의 가상 병합 SHA나 다른 커밋의 성공 기록은 사용하지 않는다. 성공 기록이 없거나 API 조회가 실패하면 배포를 중단한다.
-   해당 push CI를 완료하거나 재실행한 뒤 CD를 다시 실행한다. 설정·대시보드·복구 시험은 CI에서 실행하고 CD에서 반복하지 않는다.
-   허용 목록의 파일만 같은 실행의 artifact로 전달한다. `.env`는 포함하지 않는다.
-3. 중앙 전용 러너가 `/home/ec2-user/monitoring`의 기존 6개 서비스·이미지 ID·메모리 한도·
-   데이터 볼륨을 대조한다. 이미지 업그레이드나 볼륨 변경은 이 배포에서 거절한다.
-   기존 Grafana 관리자 인증과 백업 공간도 확인한다.
-4. `backups/<UTC 시각>-<SHA 앞 12자리>/`에 이전 설정을 저장하고 Grafana를 정지한 상태에서
-   데이터 전체를 tar로 보관한다. Grafana DB에는 자격증명 관련 정보가 있으므로 백업 폴더는
-   700, 데이터 tar는 600 권한이다. 기존 `.env`는 복사하거나 덮어쓰지 않는다.
-5. 설정을 배치하고 Loki·Prometheus·Alertmanager·Grafana·Nginx를 순차 적용한다.
-   Loki·Nginx는 파일 내용 또는 서비스 정의 변경 시 재생성하고 나머지는 강제 재생성한다.
-   node_exporter는 Compose 변경이 있을 때만 재생성한다. 이미지 pull이나 볼륨 삭제는 하지 않는다.
-6. 서비스 준비 상태·중앙 자체 수집 5개·호스트 지표·Loki 시험 로그 저장/조회·Nginx 경로·
-   대시보드 자동 등록 5개를 확인한 뒤 `deployed-commit.txt`에 SHA를 기록한다.
-   오류 시 이전 설정과 Grafana 데이터를 복원하고 이전 `check.sh`를 실행하며, 배포 결과는 실패다.
+- 인프라 저장소의 `monitoring/render_central.py`로 주소를 채운다. 기존 `compose.web.yml`을 섞지 않는다.
+  신규 구성은 중앙 서버의 Nginx에서 HTTPS를 처리하고 내부 게이트웨이가 Loki와 Tempo 요청을 받는다.
+- 앱과 DB 서버, MCP를 포함한 15개 수집 대상과 DB 지표, 누락 알림, 보고 및 인증서 타이머를 확인한다.
+  Tempo 배포와 MCP 로그 전송기, DB 통계 수집기 설치는 인프라 저장소에서 별도로 관리한다.
+- 인증서, 웹훅 파일, Grafana와 보고 프로그램의 환경 파일, 보고 이력은 기존 서버에서 보존한다.
+  PostgreSQL 화면을 파일 관리로 전환하기 전 기존 UID와 폴더, 백업을 확인한다.
+- 비교 성공은 배포 완료를 의미하지 않는다. 기본 verify 모드에서는 설정을 적용하거나 서비스를 재시작하지 않는다.
+  기존 `deploy.py`는 이전 서버 전용이므로 이 후보에 실행하지 않는다.
 
-복원 전에 tar 전체를 읽어 DB 존재·경로·파일 종류를 검사하고, 백업 당시와 같은 쓰기 가능한
-Grafana 데이터 볼륨인지 확인한다. 링크·특수 파일·하위 마운트가 있으면 자동 복원을 거절한다.
-백업을 별도 임시 폴더에 먼저 추출한 뒤 볼륨 내용을 교체하므로 새 플러그인·숨김 파일·SQLite
-보조 파일도 제거된다. 추출 공간으로 백업 원본 크기와 256MiB의 여유가 추가로 필요하다.
-복사 도중 디스크 오류·전원 장애까지 원자적으로 복구하는 방식은 아니며 원본 tar는 보존한다.
+저장소 Secrets에 `CENTRAL_SSM_VERIFY_ROLE_ARN`과 `CENTRAL_SSM_VERIFY_INSTANCE_ID`가 필요하다.
+OIDC 역할은 develop 브랜치에 연결되며 전용 문서 `ssssok-central-compare`만 실행한다.
 
-검증: `test-deploy.py`는 성공 기록, 배포/헬스체크 실패 복구, 백업 실패, 이미지 변경 거절과
-신규 파일 제거·권한 복원·잘못된 백업/볼륨 거절·추출 실패 시 데이터 보존을 확인한다. `test-dashboards.py`는 실제 격리 Grafana에서 같은 백업/복원
-메서드를 사용해 수동 대시보드 → 자동 등록 → 재생성 → 이전 DB 복원을 확인한다.
-로컬 복구 검증과 중앙 CD 첫 실행은 통과했다. 실제 서버에서 장애를 유발하는 복구 시험은 아직 하지 않았다.
+### 실제 배포 선택
 
-배포 중 중앙 수집·조회와 Grafana 화면이 잠시 중단될 수 있다. Alloy의 제한된 재시도로 인해
-중앙 로그 일부가 누락될 수 있어 배포 후 개발·운영 전송 지표도 확인한다. 기존 환경의 Loki와
-운영 데이터는 유지한다. 중앙 micro와 서비스 메모리 한도는 바꾸지 않는다.
+처음 한 번만 `central-production` 환경에서 develop 브랜치만 허용하고 필수 검토자와 대기 시간은 설정하지 않는다.
+인프라 준비 후 환경 Secret `CENTRAL_ROLLOUT_ROLE_ARN`과 저장소 변수 `CENTRAL_ROLLOUT_ENABLED=true`를 등록한다.
 
-백업은 같은 서버 디스크에 있으며 자동 정리하지 않는다. 서버 전체 손실 대비 백업은 별도 과제다.
-Prometheus·Loki 데이터 볼륨의 시점 복원은 이 스크립트 범위가 아니다. 작업 강제 취소·러너 종료·
-전원 장애 또는 자동 복구 실패는 백업 경로를 확인한 후 수동 복구가 필요하다.
-배포 성공 검사에는 ALB/TLS 외부 경로와 모든 실데이터 패널의 의미 검증은 포함하지 않는다.
+Actions에서 Central Monitoring Deploy를 열고 develop 브랜치와 deploy 모드를 선택한 뒤 Run workflow를 누른다.
+별도 승인이나 서버 접속 없이 CI 검증과 서버 비교가 성공하면 배포가 시작된다. 기본 verify는 비교까지만 진행한다.
+develop 병합만으로는 배포되지 않는다. 최신 변경의 CI가 실패하면 이전 성공 버전으로 대체하지 않는다.
+
+검증과 같은 실행에서 생성한 설정 23개와 보고 프로그램 18개를 전용 비공개 버킷으로 보낸다.
+서버가 해시와 파일 목록을 확인하고 백업 후 설정을 교체한다. 중앙 서비스 재생성 중 관측이 잠시 중단될 수 있다.
+서버가 상태 검증을 마치고 DEPLOYED를 반환해야 성공이다. ROLLED_BACK은 이전 상태로 복구한 실패이며,
+RECOVERY_REQUIRED나 명령 결과 미확인 시 재시도 전에 인프라 담당자가 SSM 상태와 백업을 확인한다.
+
 
 ## 대시보드 자동 등록 (2026-10-13)
 

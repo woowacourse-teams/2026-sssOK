@@ -40,13 +40,13 @@
       "targetBlank": false
     },
     {
-      "title": "공유 RDS · AWS 콘솔",
       "type": "link",
-      "url": "https://ap-northeast-2.console.aws.amazon.com/rds/home?region=ap-northeast-2#database:id=sssok-db;is-cluster=false",
-      "keepTime": false,
+      "title": "PostgreSQL 상태",
+      "url": "/d/sssok-postgres/sssok-postgresql?var-db=${environment}-db",
+      "targetBlank": false,
+      "keepTime": true,
       "includeVars": false,
-      "targetBlank": true,
-      "tooltip": "RDS 지표는 AWS에서 조회합니다. 시간 범위는 콘솔에서 별도로 맞추세요."
+      "tooltip": "선택한 환경의 PostgreSQL 상태를 확인합니다."
     },
     {
       "title": "업로드 단계",
@@ -208,7 +208,7 @@
       ],
       "title": "요청량",
       "type": "timeseries",
-      "description": "상태 검사(/health), Actuator, 장기 SSE 요청은 제외한다. 최근 요청이 없으면 오류율·p95가 비어 있을 수 있다."
+      "description": "상태 검사(/health), Actuator, 장기 SSE 요청은 제외한다. 최근 요청이 없으면 오류율/p95가 비어 있을 수 있다."
     },
     {
       "datasource": {
@@ -287,7 +287,7 @@
       ],
       "title": "5xx 응답 비율",
       "type": "timeseries",
-      "description": "상태 검사(/health), Actuator, 장기 SSE 요청은 제외한다. 최근 요청이 없으면 오류율·p95가 비어 있을 수 있다."
+      "description": "상태 검사(/health), Actuator, 장기 SSE 요청은 제외한다. 최근 요청이 없으면 오류율/p95가 비어 있을 수 있다."
     },
     {
       "datasource": {
@@ -353,7 +353,7 @@
       ],
       "title": "p95 응답 시간",
       "type": "timeseries",
-      "description": "상태 검사(/health), Actuator, 장기 SSE 요청은 제외한다. 최근 요청이 없으면 오류율·p95가 비어 있을 수 있다."
+      "description": "상태 검사(/health), Actuator, 장기 SSE 요청은 제외한다. 최근 요청이 없으면 오류율/p95가 비어 있을 수 있다."
     },
     {
       "datasource": {
@@ -481,35 +481,35 @@
         {
           "editorMode": "code",
           "expr": "hikaricp_connections_active{job=\"sssok-backend\",environment=\"$environment\"}",
-          "legendFormat": "{{instance}} · {{pool}} · active",
+          "legendFormat": "{{instance}} / {{pool}} / active",
           "range": true,
           "refId": "A"
         },
         {
           "editorMode": "code",
           "expr": "hikaricp_connections_idle{job=\"sssok-backend\",environment=\"$environment\"}",
-          "legendFormat": "{{instance}} · {{pool}} · idle",
+          "legendFormat": "{{instance}} / {{pool}} / idle",
           "range": true,
           "refId": "B"
         },
         {
           "editorMode": "code",
           "expr": "hikaricp_connections_pending{job=\"sssok-backend\",environment=\"$environment\"}",
-          "legendFormat": "{{instance}} · {{pool}} · pending",
+          "legendFormat": "{{instance}} / {{pool}} / pending",
           "range": true,
           "refId": "C"
         },
         {
           "editorMode": "code",
           "expr": "hikaricp_connections_max{job=\"sssok-backend\",environment=\"$environment\"}",
-          "legendFormat": "{{instance}} · {{pool}} · max",
+          "legendFormat": "{{instance}} / {{pool}} / max",
           "range": true,
           "refId": "D"
         }
       ],
-      "title": "HikariCP · 연결 풀 사용 / 대기",
+      "title": "HikariCP / 연결 풀 사용 / 대기",
       "type": "timeseries",
-      "description": "풀별 active=사용 중, idle=유휴, pending=연결을 기다리는 요청, max=최대 연결 수. DB 서버의 CPU·쿼리 성능 자체를 보여주지는 않는다."
+      "description": "풀별 active=사용 중, idle=유휴, pending=연결을 기다리는 요청, max=최대 연결 수. DB 서버의 CPU/쿼리 성능 자체를 보여주지는 않는다."
     },
     {
       "datasource": {
@@ -574,9 +574,9 @@
           "refId": "A"
         }
       ],
-      "title": "API별 p95 · 각 시점 상위 5개",
+      "title": "API별 p95 / 각 시점 상위 5개",
       "type": "timeseries",
-      "description": "선택 환경의 URI 템플릿·HTTP 메서드별 p95. 매 시점 상위 5개이므로 기간 전체 범례는 5개보다 많을 수 있다. 요청이 적으면 값이 불안정하고 요청이 없으면 비어 있을 수 있다. SSE는 제외한다."
+      "description": "선택 환경의 URI 템플릿/HTTP 메서드별 p95. 매 시점 상위 5개이므로 기간 전체 범례는 5개보다 많을 수 있다. 요청이 적으면 값이 불안정하고 요청이 없으면 비어 있을 수 있다. SSE는 제외한다."
     },
     {
       "datasource": {
@@ -641,9 +641,9 @@
           "refId": "A"
         }
       ],
-      "title": "HTTP 4xx / 5xx 응답량 · 상태 코드별",
+      "title": "HTTP 4xx / 5xx 응답량 / 상태 코드별",
       "type": "timeseries",
-      "description": "오류 비율이 아닌 초당 응답 건수다. 4xx는 요청·인증·권한 등 원인과 함께 보고 5xx와 구분한다. SSE·상태 검사 제외. 아직 발생하지 않은 상태 코드는 시계열이 없을 수 있다."
+      "description": "오류 비율이 아닌 초당 응답 건수다. 4xx는 요청/인증/권한 등 원인과 함께 보고 5xx와 구분한다. SSE/상태 검사 제외. 아직 발생하지 않은 상태 코드는 시계열이 없을 수 있다."
     },
     {
       "datasource": {
@@ -703,14 +703,14 @@
         {
           "editorMode": "code",
           "expr": "sum by (instance,area) (jvm_memory_used_bytes{job=\"sssok-backend\",environment=\"$environment\"})",
-          "legendFormat": "{{instance}} · {{area}}",
+          "legendFormat": "{{instance}} / {{area}}",
           "range": true,
           "refId": "A"
         }
       ],
-      "title": "JVM Heap / Non-Heap · 사용 용량",
+      "title": "JVM Heap / Non-Heap / 사용 용량",
       "type": "timeseries",
-      "description": "JVM 메모리 영역별 사용량이다. 스레드 스택·네이티브 메모리 등 컨테이너 전체 사용량과 같지 않다. Heap 사용률과 GC 변화도 함께 확인한다."
+      "description": "JVM 메모리 영역별 사용량이다. 스레드 스택/네이티브 메모리 등 컨테이너 전체 사용량과 같지 않다. Heap 사용률과 GC 변화도 함께 확인한다."
     },
     {
       "datasource": {
@@ -770,7 +770,7 @@
         {
           "editorMode": "code",
           "expr": "sum by (instance) (rate(jvm_gc_pause_seconds_sum{job=\"sssok-backend\",environment=\"$environment\"}[$__rate_interval])) / (sum by (instance) (rate(jvm_gc_pause_seconds_count{job=\"sssok-backend\",environment=\"$environment\"}[$__rate_interval])) > 0)",
-          "legendFormat": "{{instance}} · 평균",
+          "legendFormat": "{{instance}} / 평균",
           "range": true,
           "refId": "A"
         }
@@ -837,12 +837,12 @@
         {
           "editorMode": "code",
           "expr": "sum by (instance,state) (jvm_threads_states_threads{job=\"sssok-backend\",environment=\"$environment\"})",
-          "legendFormat": "{{instance}} · {{state}}",
+          "legendFormat": "{{instance}} / {{state}}",
           "range": true,
           "refId": "A"
         }
       ],
-      "title": "JVM 스레드 · 상태별",
+      "title": "JVM 스레드 / 상태별",
       "type": "timeseries",
       "description": "스레드 상태별 개수다. WAITING/TIMED_WAITING은 유휴 작업자 등 정상 대기일 수도 있다. RUNNABLE은 반드시 CPU 실행 중이라는 뜻은 아니다."
     },
@@ -904,12 +904,12 @@
         {
           "editorMode": "code",
           "expr": "sum by (instance,pool) (rate(hikaricp_connections_acquire_seconds_sum{job=\"sssok-backend\",environment=\"$environment\"}[$__rate_interval])) / (sum by (instance,pool) (rate(hikaricp_connections_acquire_seconds_count{job=\"sssok-backend\",environment=\"$environment\"}[$__rate_interval])) > 0)",
-          "legendFormat": "{{instance}} · {{pool}}",
+          "legendFormat": "{{instance}} / {{pool}}",
           "range": true,
           "refId": "A"
         }
       ],
-      "title": "DB 연결 획득 · 평균 대기 시간",
+      "title": "DB 연결 획득 / 평균 대기 시간",
       "type": "timeseries",
       "description": "연결 풀에서 연결을 얻는 데 걸린 시간이다. SQL 실행 시간이 아니다. pending 증가와 함께 보면 풀 포화를 판단하는 데 도움이 된다. 획득 기록이 없으면 비어 있을 수 있다."
     },
@@ -975,9 +975,9 @@
           "refId": "A"
         }
       ],
-      "title": "API별 처리량 · 요청/초",
+      "title": "API별 처리량 / 요청/초",
       "type": "timeseries",
-      "description": "서버에서 완료된 HTTP 요청의 처리량이다. k6 목표 요청량과 비교해 지연·입력 부족을 구분한다. 상태 검사와 SSE는 제외한다."
+      "description": "서버에서 완료된 HTTP 요청의 처리량이다. k6 목표 요청량과 비교해 지연/입력 부족을 구분한다. 상태 검사와 SSE는 제외한다."
     },
     {
       "datasource": {
@@ -1041,9 +1041,9 @@
           "refId": "A"
         }
       ],
-      "title": "API별 p99 응답 시간 · 각 시점 상위 5개",
+      "title": "API별 p99 응답 시간 / 각 시점 상위 5개",
       "type": "timeseries",
-      "description": "가장 느린 1% 경계를 API별로 본다. 히스토그램 기반 추정치이며 요청 수가 적으면 흔들린다. 전체 시험 구간의 k6 p99와 집계 범위가 다르다. SSE·비동기 작업 완료 시간은 포함하지 않는다."
+      "description": "가장 느린 1% 경계를 API별로 본다. 히스토그램 기반 추정치이며 요청 수가 적으면 흔들린다. 전체 시험 구간의 k6 p99와 집계 범위가 다르다. SSE/비동기 작업 완료 시간은 포함하지 않는다."
     },
     {
       "datasource": {
@@ -1107,7 +1107,7 @@
           "refId": "A"
         }
       ],
-      "title": "HTTP 429 · API별 요청 제한 응답",
+      "title": "HTTP 429 / API별 요청 제한 응답",
       "type": "timeseries",
       "description": "429는 서버 5xx와 분리해 본다. 발생한 시계열이 없으면 데이터 없음으로 표시한다. 앱 HTTP 계측 기준이므로 Nginx 등 앞단의 거절은 k6 결과와 로그로 확인한다."
     },
@@ -1173,7 +1173,7 @@
           "refId": "A"
         }
       ],
-      "title": "GC 정지 시간 비율 · 인스턴스별",
+      "title": "GC 정지 시간 비율 / 인스턴스별",
       "type": "timeseries",
       "description": "최근 구간에서 GC 정지 시간이 차지한 비율이다. CPU 사용률이 아니다. Heap 사용량과 응답 지연을 함께 보며 GC가 병목인지 판단한다."
     },
@@ -1235,12 +1235,12 @@
         {
           "editorMode": "code",
           "expr": "sum by (instance,pool) (rate(hikaricp_connections_usage_seconds_sum{job=\"sssok-backend\",environment=\"$environment\"}[$__rate_interval])) / (sum by (instance,pool) (rate(hikaricp_connections_usage_seconds_count{job=\"sssok-backend\",environment=\"$environment\"}[$__rate_interval])) > 0)",
-          "legendFormat": "{{instance}} · {{pool}}",
+          "legendFormat": "{{instance}} / {{pool}}",
           "range": true,
           "refId": "A"
         }
       ],
-      "title": "DB 연결 점유 · 평균 사용 시간",
+      "title": "DB 연결 점유 / 평균 사용 시간",
       "type": "timeseries",
       "description": "연결을 빌린 뒤 반환하기까지의 평균 시간. SQL 실행 시간만이 아니며 반환된 연결 기준이다. 평균은 일부 장기 점유를 가릴 수 있다. 사용 기록이 없으면 데이터 없음으로 표시한다."
     },
@@ -1302,19 +1302,19 @@
         {
           "editorMode": "code",
           "expr": "sum by (instance,pool) (increase(hikaricp_connections_timeout_total{job=\"sssok-backend\",environment=\"$environment\"}[1m]))",
-          "legendFormat": "{{instance}} · {{pool}}",
+          "legendFormat": "{{instance}} / {{pool}}",
           "range": true,
           "refId": "A"
         }
       ],
-      "title": "DB 연결 획득 timeout · 최근 1분",
+      "title": "DB 연결 획득 timeout / 최근 1분",
       "type": "timeseries",
       "description": "각 시점 직전 1분의 연결 획득 timeout 추정 건수. 구간이 겹치므로 그래프 값을 합산하지 않는다. HTTP 500 건수와 다르며 후속 이벤트의 연결 실패도 포함될 수 있다."
     },
     {
       "id": 19,
       "type": "stat",
-      "title": "좋아요 후속 이벤트 오류 · 선택 기간",
+      "title": "좋아요 후속 이벤트 오류 / 선택 기간",
       "description": "대시보드 종료 시각 기준 선택 기간 전체의 리스너 오류 로그 건수. HTTP 성공 요청의 후속 실패도 포함될 수 있으며 HTTP 500과 합산하지 않는다. 모든 로그가 연결 timeout인 것은 아니다. 결과 없음은 0으로 대체하지 않으며 로그 수집 상태를 함께 확인한다.",
       "datasource": {
         "type": "loki",
@@ -1366,7 +1366,7 @@
         "type": "loki",
         "uid": "loki"
       },
-      "description": "선택한 환경·기간의 리스너 오류 원문, 최신 100줄. requestId를 복사해 중앙 로그의 Request ID 검색에서 최종 HTTP 상태·처리시간과 대조한다. 표시 줄 수는 전체 오류 건수가 아니다.",
+      "description": "선택한 환경/기간의 리스너 오류 원문, 최신 100줄. requestId를 복사해 중앙 로그의 Request ID 검색에서 최종 HTTP 상태/처리시간과 대조한다. 표시 줄 수는 전체 오류 건수가 아니다.",
       "gridPos": {
         "x": 6,
         "y": 64,
@@ -1398,7 +1398,7 @@
           "direction": "backward"
         }
       ],
-      "title": "좋아요 후속 이벤트 오류 · 원문",
+      "title": "좋아요 후속 이벤트 오류 / 원문",
       "type": "logs",
       "maxDataPoints": 100
     }
@@ -1447,7 +1447,7 @@
   "timezone": "browser",
   "title": "sssOK Central Backend Overview",
   "uid": "sssok-central-backend",
-  "version": 3,
+  "version": 5,
   "weekStart": "",
-  "description": "개발·운영 앱의 HTTP, JVM, DB 연결 관측. 상태 검사·Actuator·장기 SSE는 HTTP 집계에서 제외한다. JVM 메모리는 컨테이너 전체 메모리가 아니다. 없는 지표를 정상 0으로 대체하지 않는다."
+  "description": "개발/운영 앱의 HTTP, JVM, DB 연결 관측. 상태 검사/Actuator/장기 SSE는 HTTP 집계에서 제외한다. JVM 메모리는 컨테이너 전체 메모리가 아니다. 없는 지표를 정상 0으로 대체하지 않는다."
 }

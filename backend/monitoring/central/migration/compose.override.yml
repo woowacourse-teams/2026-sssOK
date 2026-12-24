@@ -1,0 +1,26 @@
+services:
+  grafana:
+    environment:
+      GF_UNIFIED_ALERTING_ENABLED: "false"
+      GF_SMTP_ENABLED: "false"
+      GF_ANALYTICS_CHECK_FOR_PLUGIN_UPDATES: "false"
+    volumes:
+      - type: bind
+        source: ./postgres.json
+        target: /etc/grafana/provisioning/dashboards/json/postgres.json
+        read_only: true
+        bind:
+          create_host_path: false
+  gateway:
+    image: nginx:1.27-alpine
+    restart: unless-stopped
+    mem_limit: 32m
+    ports: ["@CENTRAL@:13100:13100"]
+    volumes: ["./nginx.conf:/etc/nginx/conf.d/default.conf:ro"]
+    logging:
+      driver: local
+      options: {max-size: 10m, max-file: "3"}
+  alertmanager:
+    volumes:
+      - ./discord/alertmanager.yml:/etc/alertmanager/alertmanager.yml:ro
+      - ./discord/central_discord_webhook:/run/secrets/central_discord_webhook:ro
