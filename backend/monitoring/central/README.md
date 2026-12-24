@@ -453,7 +453,8 @@ develop 병합 또는 수동 실행 때 GitHub-hosted `ubuntu-latest`에서 검�
 
 1. GitHub Actions에서 Central Monitoring Deploy를 선택하고 실행 브랜치를 `develop`으로 지정한다.
    기존 브랜치의 자체 러너 배포 절차는 사용하지 않는다.
-2. 실행 시점의 develop에 포함된 40자리 소문자 커밋 SHA를 입력한다.
+2. 커밋을 비우면 실행 시점의 develop에서 중앙 CI 대상 파일을 마지막으로 변경한 커밋을 선택한다.
+   특정 버전이 필요하면 develop에 포함된 40자리 소문자 SHA를 입력한다.
    해당 SHA의 develop push 중앙 CI 성공 기록이 있어야 한다.
 3. 앱의 기본 설정과 `migration/` 설정으로 배포 후보를 만든다. 기존 배포 스크립트는 실행하지 않는다.
    `central/`에는 중앙 Compose와 게이트웨이, Prometheus, Loki, Grafana, 알림 설정을 둔다.
@@ -479,13 +480,12 @@ OIDC 역할은 develop 브랜치에 연결되며 전용 문서 `ssssok-central-c
 
 ### 실제 배포 선택
 
-처음 한 번은 `central-production` 환경에 develop 브랜치 제한과 필수 검토자를 설정하고 본인 승인과 관리자 우회를 차단한다.
-환경 Secret `CENTRAL_ROLLOUT_ROLE_ARN`과 저장소 변수 `CENTRAL_ROLLOUT_ENABLED=true`는 인프라 준비 후 등록한다.
+처음 한 번만 `central-production` 환경에서 develop 브랜치만 허용하고 필수 검토자와 대기 시간은 설정하지 않는다.
+인프라 준비 후 환경 Secret `CENTRAL_ROLLOUT_ROLE_ARN`과 저장소 변수 `CENTRAL_ROLLOUT_ENABLED=true`를 등록한다.
 
-Actions에서 develop을 선택하고 deploy를 실행한다. 같은 실행에서 자동으로 파일을 만들고 서버와 비교한다.
-검토자가 요약과 변경 내용을 확인한 뒤 Review deployments에서 한 번 승인하면 배포가 시작된다.
-승인 내역이 없으면 AWS 배포 인증 전에 중단한다. 이전 승인을 재사용하지 않도록 실패 시 Run workflow로 새로 실행한다.
-서버 접속이나 수동 해시 등록은 필요 없다.
+Actions에서 Central Monitoring Deploy를 열고 develop 브랜치와 deploy 모드를 선택한 뒤 Run workflow를 누른다.
+별도 승인이나 서버 접속 없이 CI 검증과 서버 비교가 성공하면 배포가 시작된다. 기본 verify는 비교까지만 진행한다.
+develop 병합만으로는 배포되지 않는다. 최신 변경의 CI가 실패하면 이전 성공 버전으로 대체하지 않는다.
 
 검증과 같은 실행에서 생성한 설정 23개와 보고 프로그램 18개를 전용 비공개 버킷으로 보낸다.
 서버가 해시와 파일 목록을 확인하고 백업 후 설정을 교체한다. 중앙 서비스 재생성 중 관측이 잠시 중단될 수 있다.

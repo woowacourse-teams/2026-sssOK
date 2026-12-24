@@ -1,4 +1,4 @@
-"""Publish exactly the approved candidate and wait for the server-side transaction."""
+"""Publish exactly the verified candidate and wait for the server-side transaction."""
 import hashlib
 import json
 import os
