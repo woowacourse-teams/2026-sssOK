@@ -449,53 +449,24 @@ develop 병합 또는 수동 실행 때 GitHub-hosted `ubuntu-latest`에서 검�
 - 경로 필터가 있는 별도 워크플로이므로 무관한 PR에는 실행되지 않는다. 저장소 필수 체크
   설정은 이번에 변경하지 않았다. 설정 검증 성공은 중앙 서버 배포 성공을 뜻하지 않는다.
 
-## 중앙 수동 CD (첫 실행 완료)
+## 중앙 수동 검증
 
-사용자 확인: 중앙 `sssok-monitoring` 러너(ubuntu, Linux ARM64, `monitoring` 라벨)는
-서비스로 실행 중이며 GitHub Idle, Docker 접근, 배포 폴더 쓰기, 기존 `.env` 읽기를 확인했다.
-GitHub Environment `monitoring`과 해당 환경 변수 `DEPLOY_PATH=/home/ec2-user/monitoring`도 준비했다.
+1. GitHub Actions에서 Central Monitoring Deploy를 선택하고 실행 브랜치를 `develop`으로 지정한다.
+   기존 브랜치의 자체 러너 배포 절차는 사용하지 않는다.
+2. 실행 시점의 develop에 포함된 40자리 소문자 커밋 SHA를 입력한다.
+   해당 SHA의 develop push 중앙 CI 성공 기록이 있어야 한다.
+3. 워크플로는 지정 커밋의 설정과 대시보드 17개를 Git에서 읽고 SHA-256만 SSM에 전송한다.
+   지정 커밋의 배포 스크립트는 실행하지 않는다.
+4. 실행 요약에서 파일별 일치, 차이, 누락과 서버 전용 `compose.override.yml` 유무를 확인한다.
+   차이는 경고로 표시한다. 명령 실패, 시간 초과, 예상과 다른 결과 형식은 작업 실패로 처리한다.
 
-`monitoring-central-deploy.yml`은 수동 실행만 지원한다. 다음 절차는 저장소 반영 후 사용한다.
+비교 성공은 실행 중인 서비스의 정상 동작이나 배포 완료를 보장하지 않는다.
+신규 서버의 주소, DB 설정, 알림 경로를 먼저 대조한다. 기존 설정을 그대로 덮어쓰지 않는다.
+Tempo와 보고서 타이머, Grafana 내부 DB, 그 밖의 서버 전용 파일은 비교 대상에서 제외한다.
+이 작업은 파일을 변경하거나 서비스를 재시작하지 않는다.
 
-1. 워크플로가 기본 브랜치에 있어야 GitHub에서 수동 실행할 수 있다.
-   [GitHub 수동 실행 문서](https://docs.github.com/en/actions/how-tos/manage-workflow-runs/manually-run-a-workflow).
-   실행 브랜치는 develop 또는 main이며, 입력 `commit`은 develop에 포함된 전체 40자리 SHA다.
-2. GitHub-hosted 러너가 해당 SHA를 checkout하고 **동일 SHA의 develop push 중앙 CI 성공 기록**을 확인한다.
-   PR의 가상 병합 SHA나 다른 커밋의 성공 기록은 사용하지 않는다. 성공 기록이 없거나 API 조회가 실패하면 배포를 중단한다.
-   해당 push CI를 완료하거나 재실행한 뒤 CD를 다시 실행한다. 설정·대시보드·복구 시험은 CI에서 실행하고 CD에서 반복하지 않는다.
-   허용 목록의 파일만 같은 실행의 artifact로 전달한다. `.env`는 포함하지 않는다.
-3. 중앙 전용 러너가 `/home/ec2-user/monitoring`의 기존 6개 서비스·이미지 ID·메모리 한도·
-   데이터 볼륨을 대조한다. 이미지 업그레이드나 볼륨 변경은 이 배포에서 거절한다.
-   기존 Grafana 관리자 인증과 백업 공간도 확인한다.
-4. `backups/<UTC 시각>-<SHA 앞 12자리>/`에 이전 설정을 저장하고 Grafana를 정지한 상태에서
-   데이터 전체를 tar로 보관한다. Grafana DB에는 자격증명 관련 정보가 있으므로 백업 폴더는
-   700, 데이터 tar는 600 권한이다. 기존 `.env`는 복사하거나 덮어쓰지 않는다.
-5. 설정을 배치하고 Loki·Prometheus·Alertmanager·Grafana·Nginx를 순차 적용한다.
-   Loki·Nginx는 파일 내용 또는 서비스 정의 변경 시 재생성하고 나머지는 강제 재생성한다.
-   node_exporter는 Compose 변경이 있을 때만 재생성한다. 이미지 pull이나 볼륨 삭제는 하지 않는다.
-6. 서비스 준비 상태·중앙 자체 수집 5개·호스트 지표·Loki 시험 로그 저장/조회·Nginx 경로·
-   대시보드 자동 등록 5개를 확인한 뒤 `deployed-commit.txt`에 SHA를 기록한다.
-   오류 시 이전 설정과 Grafana 데이터를 복원하고 이전 `check.sh`를 실행하며, 배포 결과는 실패다.
-
-복원 전에 tar 전체를 읽어 DB 존재·경로·파일 종류를 검사하고, 백업 당시와 같은 쓰기 가능한
-Grafana 데이터 볼륨인지 확인한다. 링크·특수 파일·하위 마운트가 있으면 자동 복원을 거절한다.
-백업을 별도 임시 폴더에 먼저 추출한 뒤 볼륨 내용을 교체하므로 새 플러그인·숨김 파일·SQLite
-보조 파일도 제거된다. 추출 공간으로 백업 원본 크기와 256MiB의 여유가 추가로 필요하다.
-복사 도중 디스크 오류·전원 장애까지 원자적으로 복구하는 방식은 아니며 원본 tar는 보존한다.
-
-검증: `test-deploy.py`는 성공 기록, 배포/헬스체크 실패 복구, 백업 실패, 이미지 변경 거절과
-신규 파일 제거·권한 복원·잘못된 백업/볼륨 거절·추출 실패 시 데이터 보존을 확인한다. `test-dashboards.py`는 실제 격리 Grafana에서 같은 백업/복원
-메서드를 사용해 수동 대시보드 → 자동 등록 → 재생성 → 이전 DB 복원을 확인한다.
-로컬 복구 검증과 중앙 CD 첫 실행은 통과했다. 실제 서버에서 장애를 유발하는 복구 시험은 아직 하지 않았다.
-
-배포 중 중앙 수집·조회와 Grafana 화면이 잠시 중단될 수 있다. Alloy의 제한된 재시도로 인해
-중앙 로그 일부가 누락될 수 있어 배포 후 개발·운영 전송 지표도 확인한다. 기존 환경의 Loki와
-운영 데이터는 유지한다. 중앙 micro와 서비스 메모리 한도는 바꾸지 않는다.
-
-백업은 같은 서버 디스크에 있으며 자동 정리하지 않는다. 서버 전체 손실 대비 백업은 별도 과제다.
-Prometheus·Loki 데이터 볼륨의 시점 복원은 이 스크립트 범위가 아니다. 작업 강제 취소·러너 종료·
-전원 장애 또는 자동 복구 실패는 백업 경로를 확인한 후 수동 복구가 필요하다.
-배포 성공 검사에는 ALB/TLS 외부 경로와 모든 실데이터 패널의 의미 검증은 포함하지 않는다.
+저장소 Secrets에 `CENTRAL_SSM_VERIFY_ROLE_ARN`과 `CENTRAL_SSM_VERIFY_INSTANCE_ID`가 필요하다.
+OIDC 역할은 develop 브랜치에 연결되며 전용 문서 `ssssok-central-compare`만 실행한다.
 
 ## 대시보드 자동 등록 (2026-10-13)
 
