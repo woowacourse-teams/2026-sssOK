@@ -449,7 +449,7 @@ develop 병합 또는 수동 실행 때 GitHub-hosted `ubuntu-latest`에서 검�
 - 경로 필터가 있는 별도 워크플로이므로 무관한 PR에는 실행되지 않는다. 저장소 필수 체크
   설정은 이번에 변경하지 않았다. 설정 검증 성공은 중앙 서버 배포 성공을 뜻하지 않는다.
 
-## 중앙 수동 검증
+## 중앙 수동 검증 및 배포
 
 1. GitHub Actions에서 Central Monitoring Deploy를 선택하고 실행 브랜치를 `develop`으로 지정한다.
    기존 브랜치의 자체 러너 배포 절차는 사용하지 않는다.
@@ -471,11 +471,24 @@ develop 병합 또는 수동 실행 때 GitHub-hosted `ubuntu-latest`에서 검�
   Tempo 배포와 MCP 로그 전송기, DB 통계 수집기 설치는 인프라 저장소에서 별도로 관리한다.
 - 인증서, 웹훅 파일, Grafana와 보고 프로그램의 환경 파일, 보고 이력은 기존 서버에서 보존한다.
   PostgreSQL 화면을 파일 관리로 전환하기 전 기존 UID와 폴더, 백업을 확인한다.
-- 비교 성공은 배포 완료를 의미하지 않는다. 이 작업은 설정을 적용하거나 서비스를 재시작하지 않는다.
+- 비교 성공은 배포 완료를 의미하지 않는다. 기본 verify 모드에서는 설정을 적용하거나 서비스를 재시작하지 않는다.
   기존 `deploy.py`는 이전 서버 전용이므로 이 후보에 실행하지 않는다.
 
 저장소 Secrets에 `CENTRAL_SSM_VERIFY_ROLE_ARN`과 `CENTRAL_SSM_VERIFY_INSTANCE_ID`가 필요하다.
 OIDC 역할은 develop 브랜치에 연결되며 전용 문서 `ssssok-central-compare`만 실행한다.
+
+### 실제 배포 선택
+
+먼저 verify 모드로 비교 결과와 배포 파일의 SHA-256을 확인한다.
+실제 적용은 같은 커밋을 선택하고 deploy 모드로 실행한다. 저장소 변수 `CENTRAL_ROLLOUT_ENABLED`가
+`true`이고, develop만 허용하는 `central-production` 환경의 독립적인 검토자 승인과
+중앙 서버의 해당 해시 1회 승인이 있어야 한다. 환경에는 `CENTRAL_ROLLOUT_ROLE_ARN`을 등록한다.
+
+검증과 같은 실행에서 생성한 설정 23개와 보고 프로그램 18개를 전용 비공개 버킷으로 보낸다.
+서버가 해시와 파일 목록을 확인하고 백업 후 설정을 교체한다. 중앙 서비스 재생성 중 관측이 잠시 중단될 수 있다.
+서버가 상태 검증을 마치고 DEPLOYED를 반환해야 성공이다. ROLLED_BACK은 이전 상태로 복구한 실패이며,
+RECOVERY_REQUIRED나 명령 결과 미확인 시 재시도 전에 인프라 담당자가 SSM 상태와 백업을 확인한다.
+실제 적용 전까지 배포 변수와 서버 승인을 비활성 상태로 유지한다.
 
 ## 대시보드 자동 등록 (2026-10-13)
 

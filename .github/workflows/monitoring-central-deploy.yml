@@ -3,6 +3,12 @@ name: Central Monitoring Deploy
 on:
   workflow_dispatch:
     inputs:
+      mode:
+        description: 검증 또는 승인 후 실제 배포
+        type: choice
+        options: [verify, deploy]
+        default: verify
+        required: true
       commit:
         description: 'develop에 포함된 검증 대상 커밋의 전체 SHA (40자리)'
         required: true
@@ -25,12 +31,19 @@ jobs:
     outputs:
       commit: ${{ steps.commit.outputs.sha }}
       manifest: ${{ steps.files.outputs.manifest }}
+      digest: ${{ steps.files.outputs.digest }}
+      artifact: ${{ steps.files.outputs.artifact }}
     steps:
       - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4
         with:
           ref: ${{ github.sha }}
           fetch-depth: 0
           persist-credentials: false
+      - name: 잠긴 배포 요청 거부
+        if: inputs.mode == 'deploy' && vars.CENTRAL_ROLLOUT_ENABLED != 'true'
+        run: |
+          echo "::error::Central deployment is disabled."
+          exit 1
       - name: 커밋 형식과 develop 포함 여부 확인
         id: commit
         env:
@@ -66,6 +79,10 @@ jobs:
           set -euo pipefail
           manifest=$(python3 .github/scripts/central_compare.py manifest "$COMMIT" "$RUNNER_TEMP/central-release")
           echo "manifest=$manifest" >> "$GITHUB_OUTPUT"
+          digest=$(python3 .github/scripts/central_rollout.py digest)
+          echo "digest=$digest" >> "$GITHUB_OUTPUT"
+          echo "artifact=central-$COMMIT-$GITHUB_RUN_ATTEMPT" >> "$GITHUB_OUTPUT"
+          echo "Revision $COMMIT / SHA-256 $digest" >> "$GITHUB_STEP_SUMMARY"
 
       - name: 환경값 없는 배포 후보 보관
         uses: actions/upload-artifact@v4
@@ -100,3 +117,35 @@ jobs:
           COMMIT: ${{ needs.validate.outputs.commit }}
           INSTANCE_ID: ${{ secrets.CENTRAL_SSM_VERIFY_INSTANCE_ID }}
         run: python3 .github/scripts/central_compare.py compare
+
+  deploy:
+    needs: [validate, compare]
+    if: inputs.mode == 'deploy' && github.ref == 'refs/heads/develop' && vars.CENTRAL_ROLLOUT_ENABLED == 'true'
+    environment: central-production
+    runs-on: ubuntu-24.04
+    timeout-minutes: 72
+    permissions:
+      contents: read
+      actions: read
+      id-token: write
+    steps:
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262
+        with:
+          persist-credentials: false
+          sparse-checkout: .github/scripts
+      - uses: actions/download-artifact@v4
+        with:
+          name: ${{ needs.validate.outputs.artifact }}
+          path: ${{ runner.temp }}/central-release
+      - uses: aws-actions/configure-aws-credentials@61815dcd50bd041e203e49132bacad1fd04d2708
+        with:
+          aws-region: ap-northeast-2
+          role-to-assume: ${{ secrets.CENTRAL_ROLLOUT_ROLE_ARN }}
+          role-session-name: central-rollout-${{ github.run_id }}-${{ github.run_attempt }}
+          mask-aws-account-id: true
+      - name: 승인한 묶음 게시 및 서버 배포 결과 확인
+        env:
+          COMMIT: ${{ needs.validate.outputs.commit }}
+          DIGEST: ${{ needs.validate.outputs.digest }}
+          INSTANCE_ID: ${{ secrets.CENTRAL_SSM_VERIFY_INSTANCE_ID }}
+        run: python3 .github/scripts/central_rollout.py deploy

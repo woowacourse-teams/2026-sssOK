@@ -9,6 +9,8 @@ on:
       - '.github/workflows/monitoring-central-ci.yml'
       - '.github/workflows/monitoring-central-deploy.yml'
       - '.github/scripts/central_compare.py'
+      - '.github/scripts/central_rollout.py'
+      - '.github/scripts/test_central_rollout.py'
       - '.github/scripts/check_central_bundle.py'
       - '.github/scripts/test_central_compare.py'
   push:
@@ -19,6 +21,8 @@ on:
       - '.github/workflows/monitoring-central-ci.yml'
       - '.github/workflows/monitoring-central-deploy.yml'
       - '.github/scripts/central_compare.py'
+      - '.github/scripts/central_rollout.py'
+      - '.github/scripts/test_central_rollout.py'
       - '.github/scripts/check_central_bundle.py'
       - '.github/scripts/test_central_compare.py'
   workflow_dispatch:
@@ -41,7 +45,9 @@ jobs:
         with:
           persist-credentials: false
       - name: 중앙 설정 비교 회귀 테스트
-        run: python3 .github/scripts/test_central_compare.py
+        run: |
+          python3 .github/scripts/test_central_compare.py
+          python3 .github/scripts/test_central_rollout.py
       - name: 신규 중앙 배포 후보 격리 검사
         run: python3 .github/scripts/check_central_bundle.py "$GITHUB_SHA"
       - name: Python 설정
