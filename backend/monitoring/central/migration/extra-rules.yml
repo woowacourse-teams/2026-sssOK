@@ -1,0 +1,65 @@
+groups:
+  - name: database-and-ingestion
+    rules:
+      - alert: PostgreSQLSampleMissing
+        expr: (up{job="node",server=~".*-db"} == 1 unless on(server) sssok_pg_collected_seconds) or (time() - sssok_pg_collected_seconds > 120)
+        for: 2m
+        labels: {severity: critical}
+        annotations: {summary: "DB 통계 수집 중단"}
+      - alert: PostgreSQLConnectionsHigh
+        expr: sssok_pg_connections / sssok_pg_max_connections > 0.8
+        for: 5m
+        labels: {severity: warning}
+        annotations: {summary: "DB 연결 사용률 80% 초과"}
+      - alert: PostgreSQLDataDiskLow
+        expr: sssok_pg_volume_available_bytes / sssok_pg_volume_bytes < 0.2
+        for: 5m
+        labels: {severity: critical}
+        annotations: {summary: "DB 데이터 디스크 여유 20% 미만"}
+      - alert: PostgreSQLLockWait
+        expr: sssok_pg_lock_waiters > 0
+        for: 2m
+        labels: {severity: warning}
+        annotations: {summary: "DB 잠금 대기 지속"}
+      - alert: PostgreSQLDeadlocks
+        expr: increase(sssok_pg_deadlocks_total[5m]) > 0
+        labels: {severity: warning}
+        annotations: {summary: "DB 교착 상태 감지"}
+      - alert: TempoUnavailable
+        expr: up{job="tempo"} == 0
+        for: 3m
+        labels: {severity: warning}
+        annotations: {summary: "Tempo 수집 대상 응답 없음"}
+
+  - name: sssok-expected-targets
+    rules:
+      - alert: ExpectedTargetMissing
+        expr: absent(up{job="sssok-backend",server="prod"})
+        for: 2m
+        labels: {severity: critical, environment: prod, server: prod}
+        annotations: {summary: "prod sssok-backend 수집 대상 누락"}
+      - alert: ExpectedTargetMissing
+        expr: absent(up{job="sssok-backend",server="dev"})
+        for: 2m
+        labels: {severity: critical, environment: dev, server: dev}
+        annotations: {summary: "dev sssok-backend 수집 대상 누락"}
+      - alert: ExpectedTargetMissing
+        expr: absent(up{job="node",server="prod-db"})
+        for: 2m
+        labels: {severity: critical, environment: prod, server: prod-db}
+        annotations: {summary: "prod-db node 수집 대상 누락"}
+      - alert: ExpectedTargetMissing
+        expr: absent(up{job="node",server="dev-db"})
+        for: 2m
+        labels: {severity: critical, environment: dev, server: dev-db}
+        annotations: {summary: "dev-db node 수집 대상 누락"}
+      - alert: ExpectedTargetMissing
+        expr: absent(up{job="node",server="mcp"})
+        for: 2m
+        labels: {severity: critical, environment: mcp, server: mcp}
+        annotations: {summary: "mcp node 수집 대상 누락"}
+      - alert: ExpectedTargetMissing
+        expr: absent(up{job="node",server="monitoring"})
+        for: 2m
+        labels: {severity: critical, environment: monitoring, server: monitoring}
+        annotations: {summary: "monitoring node 수집 대상 누락"}

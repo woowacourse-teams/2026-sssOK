@@ -1,80 +1,129 @@
 name: Gallery MCP Deploy
 on:
   workflow_dispatch:
+    inputs:
+      mode:
+        description: 검증만 하려면 verify, 워커를 교체하려면 deploy
+        type: choice
+        options: [verify, deploy]
+        default: verify
+        required: true
+
 permissions:
   contents: read
+
 concurrency:
   group: gallery-mcp-deploy
   cancel-in-progress: false
+
 jobs:
   test:
+    if: github.event_name == 'workflow_dispatch' && github.ref == 'refs/heads/develop'
     uses: ./.github/workflows/mcp-ci.yml
-  build:
+
+  publish:
     needs: test
     runs-on: ubuntu-24.04-arm
-    timeout-minutes: 30
+    timeout-minutes: 35
     permissions:
       contents: read
-      packages: write
+      id-token: write
     outputs:
-      image: ${{ steps.image.outputs.value }}
+      digest: ${{ steps.push.outputs.digest }}
     steps:
-      - uses: actions/checkout@v4
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4
         with:
           persist-credentials: false
-      - uses: docker/setup-buildx-action@v3
-      - name: Image repository
-        id: repository
-        run: echo "value=ghcr.io/${GITHUB_REPOSITORY,,}/gallery-mcp" >> "$GITHUB_OUTPUT"
-      - uses: docker/login-action@v3
+      - name: Build ARM64 image before AWS authentication
+        run: docker build --platform linux/arm64 -t gallery-mcp:local mcp/servers/gallery
+      - uses: aws-actions/configure-aws-credentials@61815dcd50bd041e203e49132bacad1fd04d2708 # v5
         with:
-          registry: ghcr.io
-          username: ${{ github.actor }}
-          password: ${{ secrets.GITHUB_TOKEN }}
-      - uses: docker/build-push-action@v6
-        id: build
-        with:
-          context: mcp/servers/gallery
-          platforms: linux/arm64
-          push: true
-          tags: ${{ steps.repository.outputs.value }}:${{ github.sha }}
-          cache-from: type=gha,scope=gallery-mcp
-          cache-to: type=gha,mode=max,scope=gallery-mcp
-      - name: Immutable image reference
-        id: image
-        env:
-          REPOSITORY: ${{ steps.repository.outputs.value }}
-          DIGEST: ${{ steps.build.outputs.digest }}
-        run: echo "value=$REPOSITORY@$DIGEST" >> "$GITHUB_OUTPUT"
-  deploy:
-    needs: build
-    runs-on: [self-hosted, linux, ARM64, mcp]
-    environment: mcp
-    timeout-minutes: 20
+          aws-region: ap-northeast-2
+          role-to-assume: ${{ secrets.MCP_ECR_PUBLISH_ROLE_ARN }}
+          role-session-name: mcp-publish-${{ github.run_id }}-${{ github.run_attempt }}
+          mask-aws-account-id: true
+      - name: Push immutable image and capture digest
+        id: push
+        shell: bash
+        run: |
+          set -euo pipefail
+          account=$(aws sts get-caller-identity --query Account --output text)
+          registry="$account.dkr.ecr.$AWS_REGION.amazonaws.com"
+          image="$registry/ssssok/shared/gallery-mcp:$GITHUB_SHA-$GITHUB_RUN_ID-$GITHUB_RUN_ATTEMPT"
+          export DOCKER_CONFIG
+          DOCKER_CONFIG=$(mktemp -d)
+          trap 'rm -rf "$DOCKER_CONFIG"' EXIT
+          aws ecr get-login-password | docker login --username AWS --password-stdin "$registry"
+          docker tag gallery-mcp:local "$image"
+          docker push "$image"
+          digest=$(aws ecr batch-get-image --repository-name ssssok/shared/gallery-mcp \
+            --image-ids "imageTag=${image##*:}" --query 'images[0].imageId.imageDigest' --output text)
+          [[ "$digest" =~ ^sha256:[0-9a-f]{64}$ ]] || exit 1
+          echo "digest=$digest" >> "$GITHUB_OUTPUT"
+
+  worker:
+    needs: publish
+    runs-on: ubuntu-24.04
+    timeout-minutes: 26
     permissions:
-      contents: read
-      packages: read
+      id-token: write
     steps:
-      - uses: actions/checkout@v4
+      - uses: aws-actions/configure-aws-credentials@61815dcd50bd041e203e49132bacad1fd04d2708 # v5
         with:
-          persist-credentials: false
-      - name: Isolated registry credentials
-        run: |
-          config=$(mktemp -d)
-          echo "DOCKER_CONFIG=$config" >> "$GITHUB_ENV"
-      - uses: docker/login-action@v3
-        with:
-          registry: ghcr.io
-          username: ${{ github.actor }}
-          password: ${{ secrets.GITHUB_TOKEN }}
-      - name: Deploy and verify
+          aws-region: ap-northeast-2
+          role-to-assume: ${{ secrets.MCP_SSM_VERIFY_ROLE_ARN }}
+          role-session-name: mcp-worker-${{ github.run_id }}-${{ github.run_attempt }}
+          mask-aws-account-id: true
+      - name: MCP 이미지 검증 및 선택한 모드 실행
+        shell: bash
         env:
-          GALLERY_IMAGE: ${{ needs.build.outputs.image }}
-        run: bash mcp/deployment/deploy.sh
-      - name: Remove temporary registry credentials
-        if: always()
+          REQUESTED_MODE: ${{ inputs.mode }}
+          DIGEST: ${{ needs.publish.outputs.digest }}
+          INSTANCE_ID: ${{ secrets.MCP_SSM_VERIFY_INSTANCE_ID }}
         run: |
-          if [ -n "${DOCKER_CONFIG:-}" ]; then
-            rm -f "$DOCKER_CONFIG/config.json"
-            rmdir "$DOCKER_CONFIG" || true
-          fi
+          set -euo pipefail
+          case "$REQUESTED_MODE" in
+            verify) mode=verify ;;
+            deploy) mode=rollout ;;
+            *) exit 1 ;;
+          esac
+          [[ "$DIGEST" =~ ^sha256:[0-9a-f]{64}$ ]] || exit 1
+          [[ "$INSTANCE_ID" =~ ^i-[0-9a-f]{17}$ ]] || exit 1
+          command_id=$(aws ssm send-command --instance-ids "$INSTANCE_ID" \
+            --document-name ssssok-deploy-gallery-mcp --timeout-seconds 120 \
+            --parameters "Digest=$DIGEST,Mode=$mode" --query Command.CommandId --output text)
+          [[ "$command_id" =~ ^[0-9a-f-]{36}$ ]] || exit 1
+          echo "$REQUESTED_MODE / SSM $command_id / $DIGEST" >> "$GITHUB_STEP_SUMMARY"
+          for attempt in {1..140}; do
+            if ! response=$(aws ssm get-command-invocation --command-id "$command_id" \
+              --instance-id "$INSTANCE_ID" --query '[Status,StandardOutputContent]' --output json 2>&1); then
+              # SSM may take a few seconds to expose the invocation.
+              [[ "$response" == *InvocationDoesNotExist* && "$attempt" -le 6 ]] || exit 1
+            else
+              status=$(jq -er '.[0]' <<< "$response")
+              message=$(jq -r '.[1] // ""' <<< "$response")
+              case "$status" in
+                Success)
+                  case "$mode/$message" in
+                    "rollout/Worker ready") result="워커 교체와 상태 확인 완료" ;;
+                    "verify/Verified without replacement") result="격리 검증 완료, 워커 유지" ;;
+                    "rollout/Verified without replacement") result="같은 이미지이므로 워커 유지" ;;
+                    *) echo "::error::Unexpected SSM result"; exit 1 ;;
+                  esac
+                  echo "$result" >> "$GITHUB_STEP_SUMMARY"
+                  exit 0 ;;
+                Pending|InProgress|Delayed) ;;
+                *)
+                  case "$message" in
+                    "Worker busy") echo "::error::처리 중이거나 확인되지 않은 작업이 있어 교체하지 않았습니다." ;;
+                    "Previous worker restored") echo "::error::교체 실패 후 이전 워커로 복구했습니다." ;;
+                    "Rollback failed; admission remains closed") echo "::error::복구 실패로 작업 접수를 중지했습니다. 재실행 전에 서버를 점검하세요." ;;
+                    *) echo "::error::SSM command failed. Check the command ID." ;;
+                  esac
+                  exit 1 ;;
+              esac
+            fi
+            sleep 10
+          done
+          echo "::error::SSM timeout. Check the command ID before retrying."
+          exit 1

@@ -1,8 +1,8 @@
-name: Backend Dev Deploy
+name: Backend Dev Single App Deployment
 
 on:
   push:
-    branches: [ develop ]
+    branches: [develop]
     paths:
       - 'backend/**'
       - '!backend/monitoring/central/**'
@@ -19,181 +19,136 @@ on:
       - '.github/workflows/deploy-dev.yml'
   workflow_dispatch:
 
-permissions:
-  contents: read
-  packages: write
-
+# 기존 서버에 접근하지 않는다. 이미지 검증과 스키마 비교 후 개발 앱 하나만 교체한다.
 concurrency:
-  group: backend-dev-deploy
+  group: dev-ecr-validation
   cancel-in-progress: false
 
+permissions: {}
+
 jobs:
-  build:
-    name: 이미지 빌드 및 푸시
-    runs-on: ubuntu-latest
+  publish:
+    if: github.repository == 'woowacourse-teams/2026-sssOK' && github.ref == 'refs/heads/develop'
+    runs-on: ubuntu-24.04-arm
+    timeout-minutes: 30
     outputs:
-      image: ${{ steps.meta.outputs.image }}
-      release-version: ${{ steps.version.outputs.release }}
-      backend-version: ${{ steps.version.outputs.backend }}
-
+      digest: ${{ steps.registry.outputs.digest }}
+    permissions:
+      contents: read
+      id-token: write
+    env:
+      AWS_REGION: ap-northeast-2
+      REPOSITORY: ssssok/dev/backend
+      IMAGE_TAG: dev-${{ github.sha }}-${{ github.run_id }}-${{ github.run_attempt }}
     steps:
-      - name: 코드 체크아웃
-        uses: actions/checkout@v4
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4
+        with:
+          persist-credentials: false
 
-      - name: 이미지 태그 결정
-        id: meta
-        run: |
-          # GHCR 은 소문자 경로만 허용한다. dev는 릴리즈 태그가 없으니 커밋 해시로만 식별한다.
-          REPO_LOWER=$(echo "ghcr.io/${GITHUB_REPOSITORY}/backend" | tr '[:upper:]' '[:lower:]')
-          echo "repo=${REPO_LOWER}" >> "$GITHUB_OUTPUT"
-          echo "image=${REPO_LOWER}:dev-${GITHUB_SHA}" >> "$GITHUB_OUTPUT"
-
-      - name: 버전 정보 읽기
-        id: version
-        run: |
-          set -eu
-          RELEASE_VERSION="$(tr -d ' \t\r\n' < VERSION)"
-          BACKEND_VERSION="$(sed -n 's/^version=//p' backend/gradle.properties | tail -n 1 | tr -d ' \t\r')"
-          echo "release=${RELEASE_VERSION}" >> "$GITHUB_OUTPUT"
-          echo "backend=${BACKEND_VERSION}" >> "$GITHUB_OUTPUT"
-          echo "통합 릴리스 ${RELEASE_VERSION} / 백엔드 ${BACKEND_VERSION} / 커밋 ${GITHUB_SHA}"
-
-      - name: JDK 21 설정
-        uses: actions/setup-java@v4
+      - uses: actions/setup-java@cf277c60eb25467037889841efdb72551f06f6c3 # v4
         with:
           distribution: temurin
           java-version: '21'
 
-      - name: Gradle 설정
-        uses: gradle/actions/setup-gradle@v4
+      - name: Build ARM64 backend before AWS login
+        shell: bash
+        run: |
+          set -euo pipefail
+          (cd backend && ./gradlew bootJar -x test --no-daemon)
+          docker build --platform linux/arm64 --tag "backend:$IMAGE_TAG" \
+            --build-arg "GIT_SHA=$GITHUB_SHA" \
+            --build-arg "RELEASE_VERSION=$(tr -d '[:space:]' < VERSION)" \
+            --build-arg "BACKEND_VERSION=$(sed -n 's/^version=//p' backend/gradle.properties | tail -1 | tr -d '[:space:]')" \
+            backend
+          test "$(docker image inspect --format '{{.Architecture}}' "backend:$IMAGE_TAG")" = arm64
 
-      - name: JAR 빌드 (네이티브)
-        working-directory: backend
-        run: ./gradlew bootJar -x test --no-daemon
-
-      - name: QEMU 설정 (크로스 아키텍처 빌드용)
-        uses: docker/setup-qemu-action@v3
-
-      - name: Buildx 설정
-        uses: docker/setup-buildx-action@v3
-
-      - name: GHCR 로그인
-        uses: docker/login-action@v3
+      - name: Assume development publisher role
+        uses: aws-actions/configure-aws-credentials@61815dcd50bd041e203e49132bacad1fd04d2708 # v5
         with:
-          registry: ghcr.io
-          username: ${{ github.actor }}
-          password: ${{ secrets.GITHUB_TOKEN }}
+          aws-region: ${{ env.AWS_REGION }}
+          role-to-assume: ${{ secrets.DEV_ECR_PUBLISH_ROLE_ARN }}
+          role-session-name: dev-ecr-${{ github.run_id }}-${{ github.run_attempt }}
+          mask-aws-account-id: true
+          role-duration-seconds: 900
 
-      - name: 이미지 빌드 및 푸시
-        uses: docker/build-push-action@v6
-        with:
-          context: backend
-          push: true
-          platforms: linux/arm64
-          tags: |
-            ${{ steps.meta.outputs.image }}
-            ${{ steps.meta.outputs.repo }}:dev-latest
-          build-args: |
-            RELEASE_VERSION=${{ steps.version.outputs.release }}
-            BACKEND_VERSION=${{ steps.version.outputs.backend }}
-            GIT_SHA=${{ github.sha }}
-            SOURCE_URL=${{ github.server_url }}/${{ github.repository }}
-          cache-from: type=gha
-          cache-to: type=gha,mode=max
-
-  deploy:
-    name: dev 서버 배포
-    needs: build
-    # dev 러너에만 명시적으로 보낸다 (prod 러너와 섞이지 않도록).
-    runs-on: [self-hosted, linux, ARM64, dev]
-    environment: development
-
-    steps:
-      - name: 코드 체크아웃
-        uses: actions/checkout@v4
-
-      # 최초 포트 인계는 서버에서 검증 후 수행한다. CD가 호스트 서비스를 임의 중지하지 않는다.
-      - name: 호스트 Nginx 전환 완료 확인
+      - name: Push image and verify the registry digest
+        id: registry
+        shell: bash
         run: |
-          set -eu
-          if systemctl is-active --quiet nginx || systemctl is-enabled --quiet nginx; then
-            echo "::error::호스트 Nginx가 활성화돼 있습니다. Docker 전환 검증 후 호스트 서비스를 중지·비활성화하세요."
-            exit 1
-          fi
-
-      - name: 배치 전 지표 포트 사설 IP 확인
-        env:
-          DEPLOY_PATH: ${{ secrets.DEPLOY_PATH }}
-        run: |
-          set -eu
-          PRIVATE_IP=$(python3 -B backend/monitoring/check-private-ip.py dev "$DEPLOY_PATH")
-          echo "MONITORING_PRIVATE_IP=$PRIVATE_IP" >> "$GITHUB_ENV"
-
-      # 검증은 체크아웃 폴더에서 실행하므로 app.env_file 경로만 빈 파일로 준비한다.
-      # DEPLOY_PATH의 실제 서버 .env는 변경하지 않는다.
-      - name: Compose 검증용 앱 환경 파일 준비
-        run: touch backend/.env
-
-      - name: 배치 전 Alloy 설정 검증
-        run: bash backend/monitoring/validate-alloy.sh dev
-
-      - name: compose 파일 배치
-        env:
-          DEPLOY_PATH: ${{ secrets.DEPLOY_PATH }}
-        run: |
-          set -eu
-          mkdir -p "$DEPLOY_PATH/monitoring/alloy" "$DEPLOY_PATH/nginx" "$DEPLOY_PATH/deploy"
-          cp backend/docker-compose.dev.yml "$DEPLOY_PATH/docker-compose.dev.yml"
-          # 운영 nginx.conf 와 같은 구조다. 환경 라벨과 중앙 IP 두 값만 치환해 default.conf 로 둔다.
-          # 활성 칸을 담은 nginx/upstream.conf 는 배포 스크립트가 관리하므로 덮어쓰지 않는다.
-          sed -e 's/${SSSOK_ENVIRONMENT}/dev/g' -e 's/${CENTRAL_PRIVATE_IP}/10.0.20.204/g' \
-            backend/monitoring/nginx/container/default.conf.template > "$DEPLOY_PATH/nginx/default.conf"
-          cp backend/deploy/blue-green.sh "$DEPLOY_PATH/deploy/blue-green.sh"
-          cp backend/monitoring/check-dev-node.sh "$DEPLOY_PATH/monitoring/check-dev-node.sh"
-          cp backend/monitoring/alloy/config.alloy "$DEPLOY_PATH/monitoring/alloy/config.alloy"
-          cp backend/monitoring/alloy/write.central.alloy "$DEPLOY_PATH/monitoring/alloy/write.central.alloy"
-
-      - name: 블루-그린 배포
-        env:
-          NEW_IMAGE: ${{ needs.build.outputs.image }}
-          APP_RELEASE_VERSION: ${{ needs.build.outputs.release-version }}
-          APP_BACKEND_VERSION: ${{ needs.build.outputs.backend-version }}
-          APP_GIT_SHA: ${{ github.sha }}
-          GHCR_USER: ${{ github.actor }}
-          GHCR_TOKEN: ${{ secrets.GITHUB_TOKEN }}
-          DEPLOY_PATH: ${{ secrets.DEPLOY_PATH }}
-        run: |
-          set -eu
-          cd "$DEPLOY_PATH"
-          # 이 배포에만 쓰는 docker 설정에 로그인한다. 배포 스크립트(compose pull)도 같은 인증을 쓴다.
-          DOCKER_CONFIG="$(mktemp -d "$RUNNER_TEMP/ghcr.XXXXXXXX")"
+          set -euo pipefail
+          account=$(aws sts get-caller-identity --query Account --output text)
+          registry="$account.dkr.ecr.$AWS_REGION.amazonaws.com"
+          image="$registry/$REPOSITORY:$IMAGE_TAG"
           export DOCKER_CONFIG
-          trap 'rm -rf -- "$DOCKER_CONFIG"' EXIT
-          printf '%s\n' '{"auths":{"ghcr.io":{}}}' > "$DOCKER_CONFIG/config.json"
-          echo "$GHCR_TOKEN" | docker login ghcr.io -u "$GHCR_USER" --password-stdin
+          DOCKER_CONFIG=$(mktemp -d)
+          trap 'rm -f "$DOCKER_CONFIG/config.json" && rmdir "$DOCKER_CONFIG"' EXIT
+          aws ecr get-login-password | docker login --username AWS --password-stdin "$registry"
+          docker tag "backend:$IMAGE_TAG" "$image"
+          docker push "$image" | tee "$RUNNER_TEMP/push.log"
+          pushed=$(awk '/digest: sha256:/ {print $3}' "$RUNNER_TEMP/push.log")
+          [[ "$pushed" =~ ^sha256:[0-9a-f]{64}$ ]] || exit 1
+          remote=$(aws ecr batch-get-image --repository-name "$REPOSITORY" \
+            --image-ids "imageTag=$IMAGE_TAG" --query 'images[0].imageId.imageDigest' --output text)
+          test "$remote" = "$pushed"
+          printf 'Verified ARM64 image\n\n- Tag %s\n- Digest %s\n' "$IMAGE_TAG" "$remote" >> "$GITHUB_STEP_SUMMARY"
+          printf 'digest=%s\n' "$remote" >> "$GITHUB_OUTPUT"
 
-          COMPOSE="docker compose --env-file .env --env-file blue.env --env-file green.env -f docker-compose.dev.yml"
+  request-verification:
+    name: Verify image and deploy the development app
+    needs: publish
+    if: vars.DEV_SSM_VERIFY_ENABLED == 'true'
+    runs-on: ubuntu-latest
+    timeout-minutes: 16
+    permissions:
+      id-token: write
+    steps:
+      - name: Assume verification role
+        uses: aws-actions/configure-aws-credentials@61815dcd50bd041e203e49132bacad1fd04d2708 # v5
+        with:
+          aws-region: ap-northeast-2
+          role-to-assume: ${{ secrets.DEV_SSM_VERIFY_ROLE_ARN }}
+          role-session-name: dev-verify-${{ github.run_id }}-${{ github.run_attempt }}
+          mask-aws-account-id: true
+          role-duration-seconds: 900
 
-          # 운영과 같은 스크립트·흐름이다. 새 이미지를 쉬는 칸에 띄워 readiness 를 확인한 뒤 nginx 를
-          # 전환하고 기존 칸을 끈다. 어느 단계에서 실패해도 트래픽은 기존 칸에 남거나 되돌려지고, 잡은 실패로 끝난다.
-          DEPLOY_ENV=dev bash deploy/blue-green.sh deploy
-
-          # 외부 요청과 같은 Host 로 nginx(:80)를 거쳐 확인한다.
-          curl --noproxy '*' -fsS --max-time 5 --retry 10 --retry-delay 2 --retry-all-errors \
-            -H 'Host: dev-api.ssssok.com' http://127.0.0.1/health > /dev/null
-
-          # 파일 복사만으로는 Alloy가 새 설정을 읽지 않는다. 실행 중인 버전으로 다시 검사하고
-          # 내부 HTTP reload 응답을 확인한다. 수집 위치 볼륨과 컨테이너는 유지한다.
-          $COMPOSE exec -T alloy /bin/alloy validate /etc/alloy/config
-          $COMPOSE exec -T nginx wget -q -T 10 -O - --post-data='' http://alloy:12345/-/reload
-
-          # 중앙 연결 설정이 다음 앱 배포에서 사라지는 것을 탐지한다.
-          # 실패 시 배포를 실패로 보고하되, 헬스체크를 통과한 앱은 롤백하지 않는다.
-          bash monitoring/check-dev-node.sh
-
-          # 개발 출발지에서 중앙 Loki가 로그를 수락하는지 확인한다.
-          CENTRAL_URL=$($COMPOSE exec -T alloy printenv CENTRAL_LOKI_URL)
-          payload=$(printf '{"streams":[{"stream":{"environment":"dev","service":"monitoring-deploy"},"values":[["%s","dev central deployment probe"]]}]}' "$(date +%s%N)")
-          status=$(curl --noproxy '*' --silent --show-error --max-time 15 \
-            -H 'Content-Type: application/json' --data "$payload" -o /dev/null -w '%{http_code}' "$CENTRAL_URL")
-          [ "$status" = 204 ] || { echo "중앙 Loki 수신 검사 실패: HTTP $status"; exit 1; }
+      - name: Deploy pinned image and check the public revision
+        shell: bash
+        env:
+          DIGEST: ${{ needs.publish.outputs.digest }}
+          INSTANCE_ID: ${{ secrets.DEV_SSM_VERIFY_INSTANCE_ID }}
+        run: |
+          set -euo pipefail
+          [[ "$DIGEST" =~ ^sha256:[0-9a-f]{64}$ ]] || exit 1
+          [[ "$GITHUB_SHA" =~ ^[0-9a-f]{40}$ ]] || exit 1
+          [[ "$INSTANCE_ID" =~ ^i-[0-9a-f]{17}$ ]] || exit 1
+          # 같은 커밋의 재실행은 버전 응답만으로 새 이미지의 배포 성공을 구분할 수 없다.
+          if current=$(curl -fsS --max-time 8 https://dev-api.ssssok.com/version | jq -er '.gitSha') &&
+             [[ "$current" == "$GITHUB_SHA" ]]; then
+            echo "Revision already live. Skipping replacement." >> "$GITHUB_STEP_SUMMARY"
+            exit 0
+          fi
+          command_id=$(aws ssm send-command \
+            --instance-ids "$INSTANCE_ID" \
+            --document-name ssssok-deploy-backend-dev \
+            --parameters "Digest=$DIGEST,Revision=$GITHUB_SHA,Mode=rollout" \
+            --timeout-seconds 120 --query Command.CommandId --output text)
+          [[ "$command_id" =~ ^[0-9a-f-]{36}$ ]] || exit 1
+          printf 'SSM command %s, expected revision %s\n' "$command_id" "$GITHUB_SHA" >> "$GITHUB_STEP_SUMMARY"
+          # 다른 명령의 출력을 읽을 권한 없이 공개 API에서 버전과 연속 응답을 확인한다.
+          matches=0
+          for attempt in {1..80}; do
+            if curl -fsS --max-time 4 -H 'Cache-Control: no-cache' \
+              "https://dev-api.ssssok.com/version?run=$GITHUB_RUN_ID&attempt=$attempt" |
+              jq -e --arg sha "$GITHUB_SHA" '.gitSha == $sha' >/dev/null; then
+              matches=$((matches + 1))
+              if (( matches >= 3 )); then
+                echo "Public revision confirmed. SSM command $command_id" >> "$GITHUB_STEP_SUMMARY"
+                exit 0
+              fi
+            else
+              matches=0
+            fi
+            sleep 6
+          done
+          echo "::error::Expected revision not observed. Check SSM command $command_id."
+          exit 1

@@ -61,13 +61,11 @@ hotfix/be-#50-critical-bug   ─ 배포 후 긴급 수정 (main에서 분기)
    → `develop` 머지
 6. 머지 후 브랜치 자동 삭제
 
-### 백엔드 dev 자동 배포
+### 백엔드 dev 이미지 게시
 
-`develop`에 `backend/**` 변경이 병합되면 자동으로 dev 서버에 배포된다(`deploy-dev.yml`,
-커밋 해시로 이미지 식별). 별도 PR·승인 없이 **머지 자체가 배포 트리거**다. dev 서버는 운영
-데이터와 실행 환경이 운영과 분리돼 있다. 현재 dev와 prod는 같은 RDS 인스턴스를 사용하지만,
-서로 다른 데이터베이스를 사용한다. 프론트엔드 dev 자동 배포는 아직 없다 — 필요해지면
-별도 이슈로 진행한다.
+`develop`의 대상 변경은 ECR에 자동 게시한다. 기존 서버의 실행 버전은 유지된다.
+검증과 실제 교체 절차는 [배포 가이드](../deployment/DEPLOYMENT.md)를 따른다.
+프론트엔드 dev 자동 배포는 없다.
 
 ### CI와 머지 기준
 
@@ -81,7 +79,7 @@ hotfix/be-#50-critical-bug   ─ 배포 후 긴급 수정 (main에서 분기)
    (**merge commit 사용** — 릴리즈 단위 이력 보존이 목적이라 squash 아님)
 2. `main`이 안정적이라 판단되면 `main → deploy` PR 생성
 3. 두 PR 모두 이미 리뷰된 코드이므로 재리뷰 없이 담당자(또는 당번)가 머지
-4. `deploy` 머지 시 CD 파이프라인(`deploy-prod.yml`) 트리거 → AWS 운영 서버 자동 배포
+4. deploy 병합 후 prod-single.yml을 수동 실행한다. verify는 검증만 요청하며 rollout은 승인 후 앱을 교체한다. 공개 응답 확인 뒤 태그를 생성한다.
 
 ### 긴급 수정 (hotfix)
 
