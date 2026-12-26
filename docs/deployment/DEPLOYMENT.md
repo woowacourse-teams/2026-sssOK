@@ -9,7 +9,7 @@ flowchart LR
     DD -. 선택 .-> DE[SSM 이미지 검증]
     D -->|릴리즈 PR| M[main]
     M -->|운영 배포 PR| P[deploy]
-    P -. 수동 실행 .-> PD[Backend Prod ECR Single App]
+    P -->|병합 후 자동 실행| PD[Backend Prod ECR Single App]
     PD --> PE[ECR 및 SSM 단일 앱 교체]
     PE --> R2[(PostgreSQL)]
 ```
@@ -351,7 +351,7 @@ Nginx 는 중지·비활성화돼 있어야 한다 (배포 잡의 "호스트 Ngi
 gh pr create --base deploy --head main --title "deploy: 운영 배포" --body "main 최신 반영"
 ```
 
-이 변경이 deploy에 포함되면 백엔드 자동 배포는 실행되지 않는다. [수동 검증과 교체 절차](PROD_SINGLE.md)를 따른다.
+deploy 병합 시 [운영 단일 앱 배포](PROD_SINGLE.md)가 자동으로 실행된다.
 
 승격 PR을 만들기 전에 릴리스 준비 PR에서 통합 릴리스와 필요한 서비스 버전을 올린다. 백엔드
 버전은 작업 PR에서 누적한 버전 의도를 집계해 한 번 반영한다 — 자세한 기준은 아래에 정리돼 있다.

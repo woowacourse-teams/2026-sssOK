@@ -60,12 +60,12 @@
 **백엔드 dev 이전 기간**: `develop`의 대상 변경은 `deploy-dev.yml`에서 ARM64 이미지를 ECR에 게시한다.
 SSM 검증은 선택 사항이다. 기존 서버에 자동 배포하지 않는다. 신규 서버는 별도 승인 후 앱 하나만 교체한다.
 
-**운영 배포(수동, 2단계)**:
+**운영 배포(승격 2단계, 병합 후 자동)**:
 1. `develop` 가 릴리즈할 만큼 쌓이고 안정적이라고 판단되면 `develop → main` PR을 만든다
    (merge commit 사용, 릴리즈 단위 이력 보존 목적 — squash 아님)
 2. `main` 이 안정적이라고 판단되면 `main → deploy` PR을 만든다
 3. 두 PR 모두 이미 리뷰된 코드이므로 재리뷰 없이 담당자가 머지한다
-4. deploy 병합 후 prod-single.yml을 수동 실행한다. verify는 검증만 요청하며 rollout은 승인 후 앱을 교체한다. 공개 응답 확인 뒤 태그를 생성한다.
+4. main → deploy 병합 시 prod-single.yml이 자동으로 운영 앱을 교체한다. 공개 응답 확인 뒤 태그를 생성한다.
 
 **버전**: 통합 릴리스 버전(루트 `VERSION`)·백엔드(`backend/gradle.properties`)·프론트엔드
 (`frontend/package.json`)를 따로 관리한다. 백엔드 작업 PR은 이슈별 버전 의도를 남긴다. 동일 이슈의 후속 PR은 대상 브랜치에 남아 있는
