@@ -3,7 +3,18 @@ require 'open3'
 require 'tempfile'
 
 flow = YAML.load_file(File.join(__dir__, '../workflows/prod-single.yml'))
-raise unless (flow['on'] || flow[true]).keys == ['workflow_dispatch']
+events = flow['on'] || flow[true]
+raise unless events.keys.sort == %w[push workflow_dispatch]
+raise unless events['push'] == {'branches' => ['deploy']}
+raise unless events.dig('workflow_dispatch', 'inputs', 'mode', 'options') == %w[verify finalize]
+publish = flow['jobs']['publish']
+raise unless publish['if'].include?("github.event_name == 'push' && !github.event.deleted")
+raise unless publish['if'].include?("inputs.revision == github.sha && inputs.mode == 'verify'")
+raise if flow.to_s.include?('PROD_SINGLE_ROLLOUT')
+[publish, flow['jobs']['request-verification']].each do |job|
+  modes = job['steps'].map { |step| step.dig('env', 'MODE') }.compact
+  raise unless modes == ["${{ github.event_name == 'push' && 'rollout' || 'verify' }}"]
+end
 raise unless flow['jobs']['publish']['if'].include?('refs/heads/deploy')
 flow['jobs'].each_value do |job|
   job['steps'].each { |s| raise if s['run'] && !system('bash', '-n', '-c', s['run']) }
@@ -30,7 +41,7 @@ jobs = flow.fetch('jobs')
 raise if File.exist?(File.join(__dir__, '../workflows/deploy-prod.yml'))
 raise if jobs['publish']['if'].include?('finalize')
 raise unless jobs['confirm']['needs'] == 'request-verification'
-raise unless jobs['confirm']['if'].include?("inputs.mode == 'rollout'")
+raise unless jobs['confirm']['if'].include?("github.event_name == 'push' && needs.request-verification.result == 'success'")
 raise unless jobs['confirm']['if'].include?("vars.PROD_CONFIRMED_SHA == github.sha")
 raise if jobs['confirm']['if'].include?("inputs.mode == 'verify'")
 raise unless jobs['tag']['needs'] == 'confirm' && jobs['tag']['if'].include?("needs.confirm.result == 'success'")

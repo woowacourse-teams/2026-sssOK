@@ -1,14 +1,16 @@
 name: Backend Prod ECR Single App
 
 on:
+  push:
+    branches: [deploy]
   workflow_dispatch:
     inputs:
       mode:
         type: choice
-        options: [verify, rollout, finalize]
+        options: [verify, finalize]
         default: verify
         required: true
-        description: Verify, replace the active app, or finalize a live revision
+        description: Verify an image or finalize a live revision
       revision:
         type: string
         required: true
@@ -24,8 +26,9 @@ jobs:
   publish:
     if: >-
       github.repository == 'woowacourse-teams/2026-sssOK' &&
-      github.ref == 'refs/heads/deploy' && inputs.revision == github.sha &&
-      (inputs.mode == 'verify' || (inputs.mode == 'rollout' && vars.PROD_SINGLE_ROLLOUT == 'true'))
+      github.ref == 'refs/heads/deploy' &&
+      ((github.event_name == 'push' && !github.event.deleted) ||
+       (github.event_name == 'workflow_dispatch' && inputs.revision == github.sha && inputs.mode == 'verify'))
     runs-on: ubuntu-24.04-arm
     timeout-minutes: 30
     outputs:
@@ -50,7 +53,7 @@ jobs:
       - name: Require current deploy head and a new revision for replacement
         env:
           GH_TOKEN: ${{ github.token }}
-          MODE: ${{ inputs.mode }}
+          MODE: ${{ github.event_name == 'push' && 'rollout' || 'verify' }}
         run: |
           set -euo pipefail
           test "$(gh api "repos/$GITHUB_REPOSITORY/commits/deploy" --jq .sha)" = "$GITHUB_SHA"
@@ -128,7 +131,7 @@ jobs:
       - name: Submit pinned release to the new production host
         shell: bash
         env:
-          MODE: ${{ inputs.mode }}
+          MODE: ${{ github.event_name == 'push' && 'rollout' || 'verify' }}
           DIGEST: ${{ needs.publish.outputs.digest }}
           INSTANCE_ID: ${{ secrets.PROD_SSM_VERIFY_INSTANCE_ID }}
         run: |
@@ -151,10 +154,10 @@ jobs:
     if: >-
       !cancelled() &&
       github.repository == 'woowacourse-teams/2026-sssOK' &&
-      github.ref == 'refs/heads/deploy' && inputs.revision == github.sha &&
-      ((inputs.mode == 'rollout' && vars.PROD_SINGLE_ROLLOUT == 'true' &&
-        needs.request-verification.result == 'success') ||
-       (inputs.mode == 'finalize' && vars.PROD_CONFIRMED_SHA == github.sha &&
+      github.ref == 'refs/heads/deploy' &&
+      ((github.event_name == 'push' && needs.request-verification.result == 'success') ||
+       (github.event_name == 'workflow_dispatch' && inputs.revision == github.sha &&
+        inputs.mode == 'finalize' && vars.PROD_CONFIRMED_SHA == github.sha &&
         needs.request-verification.result == 'skipped'))
     runs-on: ubuntu-latest
     timeout-minutes: 15
